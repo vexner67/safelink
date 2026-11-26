@@ -1,0 +1,7 @@
+/data/
+/work/
+/bin/
+.env
+*.test
+coverage.out
+.DS_Store
