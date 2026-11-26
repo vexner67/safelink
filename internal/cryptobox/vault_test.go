@@ -73,3 +73,24 @@ func TestToken(t *testing.T) {
 		t.Fatal("tamper")
 	}
 }
+
+func TestFrameOrderAndOutputBound(t *testing.T) {
+	v, _ := New(Random(32))
+	key := Random(32)
+	var encrypted bytes.Buffer
+	data := bytes.Repeat([]byte{7}, 2*ChunkSize)
+	if err := v.Encrypt(&encrypted, bytes.NewReader(data), key, "id"); err != nil {
+		t.Fatal(err)
+	}
+	blob := encrypted.Bytes()
+	frameSize := 4 + ChunkSize + 28
+	reordered := append([]byte{}, blob[frameSize:frameSize*2]...)
+	reordered = append(reordered, blob[:frameSize]...)
+	reordered = append(reordered, blob[frameSize*2:]...)
+	if v.Decrypt(&bytes.Buffer{}, bytes.NewReader(reordered), key, "id", int64(len(data))) == nil {
+		t.Fatal("accepted reordered frames")
+	}
+	if v.Decrypt(&bytes.Buffer{}, bytes.NewReader(blob), key, "id", int64(len(data)-1)) == nil {
+		t.Fatal("accepted oversized plaintext")
+	}
+}

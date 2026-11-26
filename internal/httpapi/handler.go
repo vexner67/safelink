@@ -163,6 +163,11 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		h.failure(w, domain.ErrInvalid)
 		return
 	}
+	password, err := url.PathUnescape(r.Header.Get("X-File-Password"))
+	if err != nil {
+		h.failure(w, domain.ErrInvalid)
+		return
+	}
 	var ttl time.Duration
 	if value := r.Header.Get("X-Expires-In"); value != "" {
 		seconds, err := strconv.ParseInt(value, 10, 64)
@@ -177,7 +182,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, h.s.Limits().MaxSize)
-	created, err := h.s.Upload(r.Context(), app.Upload{Name: name, Password: r.Header.Get("X-File-Password"), TTL: ttl, Body: r.Body})
+	created, err := h.s.Upload(r.Context(), app.Upload{Name: name, Password: password, TTL: ttl, Body: r.Body})
 	if err != nil {
 		h.failure(w, err)
 		return

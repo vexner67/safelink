@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -213,6 +214,7 @@ type Download struct {
 	File    domain.File
 	Body    *os.File
 	release func()
+	once    sync.Once
 }
 
 func (d *Download) Close() { discard(d.Body); d.release() }

@@ -55,7 +55,7 @@ paths:
           schema: {type: string}
         - in: header
           name: X-File-Password
-          description: Optional password, 12–256 UTF-8 bytes.
+          description: Optional percent-encoded password, 12–256 UTF-8 bytes after decoding.
           schema: {type: string, writeOnly: true}
         - in: header
           name: X-Expires-In

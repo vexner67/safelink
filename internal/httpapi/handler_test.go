@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -140,4 +141,17 @@ func TestCancelledContext(t *testing.T) {
 	if w.Code == 201 {
 		t.Fatal("published canceled upload")
 	}
+}
+
+func TestEncodedUnicodePassword(t *testing.T) {
+	h := setup(t)
+	password := "надёжный пароль % 123"
+	w := request(h, "POST", "/api/v1/files", []byte("data"), map[string]string{"Content-Type": "application/octet-stream", "X-File-Name": "x.bin", "X-File-Password": url.PathEscape(password)})
+	expect(t, w, 201)
+	var created struct {
+		File fileInfo `json:"file"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &created)
+	body, _ := json.Marshal(map[string]string{"password": password})
+	expect(t, request(h, "POST", "/api/v1/files/"+created.File.ID+"/unlock", body, map[string]string{"Content-Type": "application/json"}), 200)
 }
