@@ -152,8 +152,8 @@ paths:
         default: {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
-    DownloadToken: {type: http, scheme: bearer, description: Grant from unlock, never put in URL.}
-    DeleteToken: {type: http, scheme: bearer, description: Secret returned once on upload, never put in URL.}
+    DownloadToken: {type: http, scheme: bearer, description: "Grant from unlock, never put in URL."}
+    DeleteToken: {type: http, scheme: bearer, description: "Secret returned once on upload, never put in URL."}
   parameters:
     FileID:
       in: path

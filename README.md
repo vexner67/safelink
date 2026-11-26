@@ -82,7 +82,7 @@ Temporary plaintext uses 0600, storage directories 0700. Plan free disk for ciph
 docker compose up --build
 ```
 
-Export the persistent master key first. Compose binds to loopback; put a TLS proxy in front for public access and set `SAFELINK_PUBLIC_URL`. The default image is non-root and does not contain ClamAV. For scanning use `--target scanner` from the Dockerfile, provision fresh signatures into `/var/lib/clamav`, and set `SAFELINK_CLAMSCAN=/usr/bin/clamscan`. Do not expose an instance with stale/unconfigured signatures or treat the no-scanner image as scanned.
+Export the persistent master key first. Compose binds to loopback; put a TLS proxy in front for public access and set `SAFELINK_PUBLIC_URL`. The default image is non-root and does not contain ClamAV. For scanning use `--target scanner` from the Dockerfile, provision fresh signatures into `/var/lib/clamav`, and set `SAFELINK_CLAMSCAN=/usr/bin/clamscan`. The stock 256 MiB Compose memory limit is intended for the backend without scanning; increase it for the signature database and reduce concurrency based on measurements, since each clamscan process loads its own engine. Do not expose an instance with stale/unconfigured signatures or treat the no-scanner image as scanned.
 
 ## Verify and commit
 
