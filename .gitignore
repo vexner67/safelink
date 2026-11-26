@@ -9,3 +9,7 @@ coverage.out
 .DS_Store
 
 .idea/
+
+node_modules/
+test-results/
+playwright-report/

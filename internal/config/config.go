@@ -24,6 +24,7 @@ func Load() (Config, error) {
 	c.PublicURL = value("SAFELINK_PUBLIC_URL", "http://localhost:8080")
 	c.DataDir = value("SAFELINK_DATA_DIR", "data")
 	c.Scanner = os.Getenv("SAFELINK_CLAMSCAN")
+	c.App.ScannerEnabled = c.Scanner != ""
 	key := os.Getenv("SAFELINK_MASTER_KEY")
 	var err error
 	c.MasterKey, err = base64.StdEncoding.DecodeString(key)

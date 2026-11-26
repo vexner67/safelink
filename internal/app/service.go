@@ -31,6 +31,7 @@ type Scanner interface {
 }
 type TempFactory func() (*os.File, error)
 type Config struct {
+	ScannerEnabled               bool
 	MaxSize                      int64
 	MaxTTL, DefaultTTL, TokenTTL time.Duration
 	Concurrency                  int

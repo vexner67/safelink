@@ -146,7 +146,7 @@ func info(m domain.File) fileInfo {
 }
 func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
 	c := h.s.Limits()
-	respond(w, 200, map[string]any{"max_file_size": c.MaxSize, "default_ttl_seconds": int64(c.DefaultTTL.Seconds()), "max_ttl_seconds": int64(c.MaxTTL.Seconds()), "min_password_bytes": 12, "encryption": "server_side_aes_256_gcm"})
+	respond(w, 200, map[string]any{"antivirus_enabled": c.ScannerEnabled, "max_file_size": c.MaxSize, "default_ttl_seconds": int64(c.DefaultTTL.Seconds()), "max_ttl_seconds": int64(c.MaxTTL.Seconds()), "min_password_bytes": 12, "encryption": "server_side_aes_256_gcm"})
 }
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	if !h.rate.allow("upload/"+clientIP(r.RemoteAddr), 10) {

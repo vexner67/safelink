@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/vexner67/safelink/internal/httpapi"
 	"github.com/vexner67/safelink/internal/scanner"
 	"github.com/vexner67/safelink/internal/storage"
+	"github.com/vexner67/safelink/internal/web"
 )
 
 func main() {
@@ -62,6 +64,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	handler = web.New(handler, strings.HasPrefix(c.PublicURL, "https:"))
 	server := &http.Server{Addr: c.Addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
