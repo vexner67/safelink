@@ -129,7 +129,7 @@ func (v *Vault) Encrypt(dst io.Writer, src io.Reader, key []byte, id string) err
 	}
 	buf := make([]byte, ChunkSize)
 	defer clear(buf)
-	for index := uint64(0); ; index++ {
+	for index := uint64(0); ; {
 		n, readErr := io.ReadFull(src, buf)
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 			return readErr
@@ -143,7 +143,6 @@ func (v *Vault) Encrypt(dst io.Writer, src io.Reader, key []byte, id string) err
 		if readErr != nil {
 			return writeFrame(dst, a, nil, id, index)
 		}
-		index--
 	}
 }
 func writeFrame(w io.Writer, a cipher.AEAD, p []byte, id string, index uint64) error {
