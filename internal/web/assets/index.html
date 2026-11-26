@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SafeLink</title>
+    <style>
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        max-width: 44rem;
+        margin: 1.5rem auto;
+        padding: 0 1rem;
+        overflow-wrap: anywhere;
+      }
+      header {
+        text-align: center;
+      }
+      nav,
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1rem;
+      }
+      nav {
+        justify-content: center;
+      }
+      main {
+        margin: 1.5rem 0;
+      }
+      fieldset {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      .field,
+      dl > div {
+        display: grid;
+        grid-template-columns: 12rem minmax(0, 1fr);
+        gap: 0.5rem 1rem;
+        margin: 1rem 0;
+        align-items: baseline;
+      }
+      dd {
+        margin: 0;
+        min-width: 0;
+      }
+      input,
+      select,
+      textarea {
+        box-sizing: border-box;
+        max-width: 100%;
+        min-width: 0;
+      }
+      input[type='password'],
+      input[type='url'],
+      textarea {
+        width: 100%;
+      }
+      textarea {
+        resize: vertical;
+      }
+      ul {
+        padding-left: 1.25rem;
+      }
+      li {
+        margin: 0.75rem 0;
+      }
+      li button {
+        margin-left: 0.5rem;
+      }
+      #download-files li {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: baseline;
+      }
+      #download-files .filename {
+        flex: 1 1 100%;
+        min-width: 0;
+      }
+      #archive-fieldset {
+        margin-top: 1rem;
+      }
+      details {
+        margin-top: 1.5rem;
+      }
+      .field p {
+        margin: 0.5rem 0 0;
+      }
+      @media (max-width: 36rem) {
+        .field,
+        dl > div {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    </style>
+    <script type="module" src="/assets/main.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1><a href="/">SafeLink</a></h1>
+      <nav aria-label="Передача файлов">
+        <a href="/" data-nav="upload">Отправить</a>
+        <a href="/#receive" data-nav="receive">Получить</a>
+      </nav>
+    </header>
+    <hr />
+    <main id="app" aria-busy="true"><p>Загрузка...</p></main>
+    <noscript><p>Для передачи файлов включите JavaScript.</p></noscript>
+
+    <template id="upload-screen">
+      <h2>Отправить файлы</h2>
+      <form id="upload">
+        <fieldset id="drop-zone" disabled>
+          <div class="field">
+            <label for="file">Выберите файлы</label>
+            <input id="file" type="file" multiple aria-describedby="limits" />
+          </div>
+          <p id="limits">Загрузка лимитов...</p>
+          <ul id="selected-file" aria-live="polite" hidden></ul>
+          <p id="selected-size" hidden></p>
+          <div class="field">
+            <label for="ttl">Срок ссылки</label>
+            <select id="ttl" required></select>
+          </div>
+          <div class="field">
+            <label for="password">Пароль (необязательно)</label>
+            <input id="password" type="password" autocomplete="new-password" />
+          </div>
+          <button type="submit">Создать ссылку</button>
+        </fieldset>
+      </form>
+      <button id="retry" type="button" hidden>Повторить</button>
+    </template>
+
+    <template id="receive-screen">
+      <h2>Получить файлы</h2>
+      <form id="receive">
+        <div class="field">
+          <label for="receive-link">Ссылка</label>
+          <div>
+            <input
+              id="receive-link"
+              type="url"
+              required
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="receive-note"
+            />
+            <p id="receive-note">Вставьте ссылку целиком, включая часть после #.</p>
+          </div>
+        </div>
+        <button type="submit">Открыть передачу</button>
+      </form>
+    </template>
+
+    <template id="share-screen">
+      <h2>Ссылка готова</h2>
+      <div class="field">
+        <label for="link">Ссылка на файлы</label>
+        <textarea id="link" rows="3" readonly spellcheck="false"></textarea>
+      </div>
+      <p class="actions">
+        <button id="copy" type="button">Копировать ссылку</button>
+        <a href="/">Отправить еще</a>
+      </p>
+      <details>
+        <summary>Удалить файлы</summary>
+        <p>Удаление доступно до обновления страницы. Ссылка перестанет работать.</p>
+        <button id="delete" type="button">Подтвердить удаление</button>
+      </details>
+    </template>
+
+    <template id="download-screen">
+      <h2>Получить файлы</h2>
+      <p id="download-intro">Получение файлов...</p>
+      <form id="download">
+        <fieldset id="password-row" hidden disabled>
+          <div class="field">
+            <label for="password">Пароль</label>
+            <input id="password" type="password" autocomplete="current-password" />
+          </div>
+        </fieldset>
+        <fieldset id="unlock-actions" hidden disabled>
+          <button id="unlock" type="submit">Расшифровать</button>
+        </fieldset>
+        <div id="transfer-summary" hidden>
+          <dl id="transfer-details"></dl>
+        </div>
+        <fieldset id="files-fieldset" hidden>
+          <ul id="download-files" class="file-details"></ul>
+          <button id="save" type="submit" hidden>Скачать</button>
+        </fieldset>
+        <fieldset id="archive-fieldset" hidden>
+          <button id="save-all" type="submit" hidden>Скачать все</button>
+        </fieldset>
+        <p id="cancel-row" hidden><button id="cancel" type="button">Отменить</button></p>
+      </form>
+      <p id="other-link"><a href="/#receive">Ввести другую ссылку</a></p>
+    </template>
+
+    <template id="legacy-download-screen">
+      <h2>Получить файл</h2>
+      <p id="legacy-note" hidden></p>
+      <form id="download">
+        <fieldset>
+          <legend>Скачать файл</legend>
+          <div id="password-row" class="field" hidden>
+            <label for="password">Пароль</label>
+            <input id="password" type="password" autocomplete="current-password" />
+          </div>
+          <button id="save" type="submit">Скачать файл</button>
+        </fieldset>
+      </form>
+    </template>
+
+    <template id="loading-screen"><h2>Получить файлы</h2></template>
+    <template id="deleted-screen">
+      <h2>Файл удален</h2>
+      <p><a href="/">Отправить еще</a></p>
+    </template>
+    <template id="not-found-screen">
+      <h2>Страница не найдена</h2>
+      <p><a href="/">На главную</a></p>
+    </template>
+  </body>
+</html>
