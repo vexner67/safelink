@@ -24,8 +24,6 @@ curl --fail -X POST http://localhost:8080/api/v1/files \
 
 The response includes `file.id`, `share_url` and `delete_token`. Save the deletion token: it is returned only once. Anyone possessing the public link can read the original name, size, expiry, scan status and protection flag.
 
-Protected upload: add `X-File-Password`, 12–256 UTF-8 bytes. Supply sensitive headers through your client or a private curl config, rather than placing passwords in shell history. Passwords and bearer tokens never belong in URLs.
-
 ```sh
 # Unprotected download:
 curl --fail http://localhost:8080/api/v1/files/FILE_ID/download -o downloaded.bin
@@ -72,11 +70,11 @@ See [SECURITY.md](SECURITY.md), [architecture](docs/ARCHITECTURE.md), and the [i
 
 Server-side AES-256-GCM encryption, per-file random keys, authenticated frames with a mandatory terminator and frame index, password envelope PBKDF2-HMAC-SHA256 (600000 iterations, random 32-byte salt). The encrypted download is fully authenticated in a private temporary file **before** response bytes are sent. Metadata remains plaintext. This is **not end-to-end encryption**: the server receives file plaintext and passwords over TLS. No E2EE claim or automatically verified antivirus badge is appropriate.
 
-Optional ClamAV scans quarantine plaintext before publication. Exit 1 rejects infection; any other failure rejects the upload. No configured scanner returns `not_scanned`, never `clean`. Keep ClamAV signatures fresh using your operator-managed update process. ClamAV policy and scanning limits matter: tune its maximum file/scan size to cover the configured upload limit. The adapter enables alerts for encrypted content and exceeded scan limits, rejecting these instead of marking them clean; unsupported contents still cannot be guaranteed clean. Signature scanning never proves a file harmless.
+Optional ClamAV scans quarantine plaintext before publication. Exit 1 rejects infection; any other failure or stderr diagnostic rejects the upload. A private per-scan scratch directory and scan-size limits are passed explicitly. No configured scanner returns `not_scanned`, never `clean`. Keep ClamAV signatures fresh using your operator-managed update process. ClamAV policy and scanning limits matter: tune its maximum file/scan size to cover the configured upload limit. The adapter enables alerts for encrypted content and exceeded scan limits, rejecting these instead of marking them clean; unsupported contents still cannot be guaranteed clean. Signature scanning never proves a file harmless.
 
 Only one process may own a volume (advisory flock). The disk adapter publishes metadata+blob atomically, syncs before success, and recovers pending uploads/tombstones on restart. No NFS/shared mounts or horizontal replicas. A filesystem error can leave an operation outcome uncertain; reconcile the volume before restarting after disk failure. Metadata corruption makes startup fail rather than silently discard user data.
 
-Temporary plaintext uses 0600, storage directories 0700. Plan free disk for ciphertext quota **plus at least `concurrency × (2 × max_file_size + encryption overhead)`**, runtime/container overhead and recovery margin. Deleted temporary files are not securely erased. Use encrypted storage, restricted backups, no core dumps, swap policy and a dedicated service account. If a volume is full, the filesystem can reject operations before the logical quota.
+Temporary plaintext uses 0600, storage directories 0700. Plan free disk for ciphertext quota **plus at least `concurrency × (3 × max_file_size + encryption overhead)`**, runtime/container overhead and recovery margin. Deleted temporary files are not securely erased. Use encrypted storage, restricted backups, no core dumps, swap policy and a dedicated service account. If a volume is full, the filesystem can reject operations before the logical quota.
 
 ## Container
 

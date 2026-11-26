@@ -21,7 +21,7 @@ func TestClamAVExitStatuses(t *testing.T) {
 				t.Fatal(err)
 			}
 			scan := ClamAV{Binary: path, Timeout: time.Second}
-			status, err := scan.Scan(context.Background(), "/file")
+			status, err := scan.Scan(context.Background(), filepath.Join(t.TempDir(), "candidate"))
 			if !errors.Is(err, test.want) {
 				t.Fatal(status, err)
 			}
@@ -31,7 +31,19 @@ func TestClamAVExitStatuses(t *testing.T) {
 		})
 	}
 	scan := ClamAV{Binary: "/nonexistent-clamscan", Timeout: time.Second}
-	if _, err := scan.Scan(context.Background(), "/file"); !errors.Is(err, domain.ErrScan) {
+	if _, err := scan.Scan(context.Background(), filepath.Join(t.TempDir(), "candidate")); !errors.Is(err, domain.ErrScan) {
 		t.Fatal("missing scanner", err)
+	}
+}
+
+func TestClamAVRejectsSuccessfulExitWithDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "fake-clamscan")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'LibClamAV Error: scan failed' >&2\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	scan := ClamAV{Binary: binary, Timeout: time.Second}
+	if _, err := scan.Scan(context.Background(), filepath.Join(root, "candidate")); !errors.Is(err, domain.ErrScan) {
+		t.Fatal("accepted diagnostic", err)
 	}
 }
