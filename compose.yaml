@@ -1,0 +1,22 @@
+services:
+  safelink:
+    build:
+      context: .
+      target: runtime
+    environment:
+      SAFELINK_MASTER_KEY: ${SAFELINK_MASTER_KEY:?Set a persistent base64 32-byte master key}
+      SAFELINK_PUBLIC_URL: ${SAFELINK_PUBLIC_URL:-http://localhost:8080}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - safelink-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    stop_grace_period: 20s
+    restart: unless-stopped
+volumes:
+  safelink-data:

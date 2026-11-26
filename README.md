@@ -1,0 +1,95 @@
+# SafeLink
+
+## Run
+
+Requires Go 1.26+ on Linux or macOS and a private local filesystem. No external Go dependencies.
+
+```sh
+# Generate ONCE. Store in a secret manager; keep it for restarts and backups.
+export SAFELINK_MASTER_KEY="$(openssl rand -base64 32)"
+go run ./cmd/safelink
+```
+
+Default: `http://localhost:8080`. `data/` is created privately. Never regenerate the key for an existing volume: startup checks the fingerprint and fails if the key differs. Password-protected blobs are wrapped by the password-derived key; public blobs and all access tokens depend on the master key. Losing that key prevents normal service operation. Keep it separate from data backups.
+
+```sh
+curl --fail http://localhost:8080/healthz
+curl --fail http://localhost:8080/api/v1/config
+curl --fail -X POST http://localhost:8080/api/v1/files \
+  -H 'Content-Type: application/octet-stream' \
+  -H 'X-File-Name: example.zip' \
+  -H 'X-Expires-In: 3600' \
+  --data-binary @example.zip
+```
+
+The response includes `file.id`, `share_url` and `delete_token`. Save the deletion token: it is returned only once. Anyone possessing the public link can read the original name, size, expiry, scan status and protection flag.
+
+Protected upload: add `X-File-Password`, 12–256 UTF-8 bytes. Supply sensitive headers through your client or a private curl config, rather than placing passwords in shell history. Passwords and bearer tokens never belong in URLs.
+
+```sh
+# Unprotected download:
+curl --fail http://localhost:8080/api/v1/files/FILE_ID/download -o downloaded.bin
+# Protected unlock; send {"password":"..."} from a private JSON file:
+curl --fail -X POST http://localhost:8080/api/v1/files/FILE_ID/unlock \
+  -H 'Content-Type: application/json' --data-binary @unlock.json
+# Download with the returned token in Authorization: Bearer TOKEN.
+# Revoke with DELETE /api/v1/files/FILE_ID and the deletion token in that header.
+```
+
+## API
+
+Full machine-readable contract: [docs/openapi.yaml](docs/openapi.yaml). Upload is a raw request body, not multipart. Encode `X-File-Name` with percent encoding for non-ASCII filenames (JavaScript `encodeURIComponent`). Empty files are accepted. No extension allowlist: content is never executed, unpacked, rendered or served inline. Downloads always use `application/octet-stream` and `Content-Disposition: attachment`.
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| GET | `/healthz` | Process liveness, no storage/scanner readiness guarantee |
+| GET | `/api/v1/config` | Limits and encryption model |
+| POST | `/api/v1/files` | Raw upload, optional password and TTL headers |
+| GET | `/api/v1/files/{id}` | Public metadata |
+| POST | `/api/v1/files/{id}/unlock` | JSON password, 5-minute bearer download token |
+| GET | `/api/v1/files/{id}/download` | Verified download; bearer required when protected |
+| DELETE | `/api/v1/files/{id}` | Revoke with bearer deletion secret |
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SAFELINK_MASTER_KEY` | required | Base64 random 32 bytes, persistent secret |
+| `SAFELINK_ADDR` | `127.0.0.1:8080` | Listen address |
+| `SAFELINK_PUBLIC_URL` | `http://localhost:8080` | Absolute origin; HTTPS required except loopback |
+| `SAFELINK_DATA_DIR` | `data` | Private directory, mode 0700 |
+| `SAFELINK_MAX_FILE_BYTES` | `104857600` | 100 MiB, configurable 1 byte–1 GiB |
+| `SAFELINK_QUOTA_BYTES` | `10737418240` | Committed ciphertext quota, at least max file size |
+| `SAFELINK_MAX_FILES` | `10000` | Count quota, including expired files until cleanup |
+| `SAFELINK_CONCURRENCY` | `4` | Shared upload/unlock/download operation limit |
+| `SAFELINK_CLAMSCAN` | unset | Absolute path to trusted `clamscan` executable |
+
+Default TTL 24 hours, maximum 7 days, minimum 60 seconds. Expired links immediately return 404; physical cleanup runs at startup and every minute. Limits: 120 API requests/IP/minute, 10 uploads/IP/minute, 10 unlocks/IP/minute and 10 unlocks/file/minute. IPv6 grouped by /64. X-Forwarded-For is intentionally ignored; behind a proxy, enforce client-specific limits at the proxy since the backend sees its address. The in-memory limiter caps tracking at 10000 buckets and fails closed when full.
+
+## Security and operation
+
+See [SECURITY.md](SECURITY.md), [architecture](docs/ARCHITECTURE.md), and the [implementation plan](docs/IMPLEMENTATION_PLAN.md).
+
+Server-side AES-256-GCM encryption, per-file random keys, authenticated frames with a mandatory terminator and frame index, password envelope PBKDF2-HMAC-SHA256 (600000 iterations, random 32-byte salt). The encrypted download is fully authenticated in a private temporary file **before** response bytes are sent. Metadata remains plaintext. This is **not end-to-end encryption**: the server receives file plaintext and passwords over TLS. No E2EE claim or automatically verified antivirus badge is appropriate.
+
+Optional ClamAV scans quarantine plaintext before publication. Exit 1 rejects infection; any other failure rejects the upload. No configured scanner returns `not_scanned`, never `clean`. Keep ClamAV signatures fresh using your operator-managed update process. ClamAV policy and scanning limits matter: tune its maximum file/scan size to cover the configured upload limit; encrypted archives and unsupported contents cannot be guaranteed clean. Signature scanning never proves a file harmless.
+
+Only one process may own a volume (advisory flock). The disk adapter publishes metadata+blob atomically, syncs before success, and recovers pending uploads/tombstones on restart. No NFS/shared mounts or horizontal replicas. A filesystem error can leave an operation outcome uncertain; reconcile the volume before restarting after disk failure. Metadata corruption makes startup fail rather than silently discard user data.
+
+Temporary plaintext uses 0600, storage directories 0700. Plan free disk for ciphertext quota **plus at least `concurrency × (2 × max_file_size + encryption overhead)`**, runtime/container overhead and recovery margin. Deleted temporary files are not securely erased. Use encrypted storage, restricted backups, no core dumps, swap policy and a dedicated service account. If a volume is full, the filesystem can reject operations before the logical quota.
+
+## Container
+
+```sh
+docker compose up --build
+```
+
+Export the persistent master key first. Compose binds to loopback; put a TLS proxy in front for public access and set `SAFELINK_PUBLIC_URL`. The default image is non-root and does not contain ClamAV. For scanning use `--target scanner` from the Dockerfile, provision fresh signatures into `/var/lib/clamav`, and set `SAFELINK_CLAMSCAN=/usr/bin/clamscan`. Do not expose an instance with stale/unconfigured signatures or treat the no-scanner image as scanned.
+
+## Verify and commit
+
+```sh
+make check
+make build
+```
+

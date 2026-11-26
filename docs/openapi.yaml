@@ -1,0 +1,194 @@
+openapi: 3.0.3
+info:
+  title: SafeLink API
+  version: 1.0.0
+  description: |
+    Same-origin anonymous file sharing with server-side AES-256-GCM encryption.
+    Not E2EE. No frontend is included. No query parameters are accepted.
+    Protected-file metadata is public to anyone possessing its ID.
+servers:
+  - url: http://localhost:8080
+paths:
+  /healthz:
+    get:
+      summary: Process liveness, not storage or antivirus readiness
+      responses:
+        '200':
+          description: Alive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok]}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/config:
+    get:
+      summary: Discover configured limits
+      responses:
+        '200':
+          description: Limits
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [max_file_size, default_ttl_seconds, max_ttl_seconds, min_password_bytes, encryption]
+                properties:
+                  max_file_size: {type: integer, format: int64}
+                  default_ttl_seconds: {type: integer}
+                  max_ttl_seconds: {type: integer}
+                  min_password_bytes: {type: integer}
+                  encryption: {type: string, enum: [server_side_aes_256_gcm]}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/files:
+    post:
+      summary: Upload an opaque file
+      description: |
+        Up to configured size (100 MiB default). 10 uploads/IP/minute.
+        Empty files are supported. Headers must never be recorded in logs.
+      parameters:
+        - in: header
+          name: X-File-Name
+          required: true
+          description: Percent-encoded UTF-8 filename. Decoded name 1–240 bytes, no path/control/format characters.
+          schema: {type: string}
+        - in: header
+          name: X-File-Password
+          description: Optional password, 12–256 UTF-8 bytes.
+          schema: {type: string, writeOnly: true}
+        - in: header
+          name: X-Expires-In
+          description: TTL in seconds. Default 86400.
+          schema: {type: integer, minimum: 60, maximum: 604800}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '201':
+          description: Published. The deletion secret is returned only here.
+          headers:
+            Location:
+              schema: {type: string}
+              description: Metadata API path.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [file, share_url, delete_token]
+                properties:
+                  file: {$ref: '#/components/schemas/File'}
+                  share_url: {type: string, format: uri}
+                  delete_token: {type: string, minLength: 32, maxLength: 32}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/files/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/FileID'}
+    get:
+      summary: Get public metadata
+      responses:
+        '200':
+          description: Metadata, never envelope or deletion hash
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/File'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      summary: Revoke using the upload deletion secret
+      security: [{DeleteToken: []}]
+      responses:
+        '204': {description: Revoked. An already-open transfer may finish.}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/files/{id}/unlock:
+    parameters:
+      - {$ref: '#/components/parameters/FileID'}
+    post:
+      summary: Validate password and obtain a short-lived download grant
+      description: 10 requests/IP/minute and 10 requests/file/minute. Unknown JSON fields are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: {type: string, writeOnly: true}
+      responses:
+        '200':
+          description: Reusable grant, valid up to 5 minutes and never beyond file expiry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expires_at]
+                properties:
+                  token: {type: string}
+                  expires_at: {type: string, format: date-time}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/files/{id}/download:
+    parameters:
+      - {$ref: '#/components/parameters/FileID'}
+    get:
+      summary: Download a fully authenticated attachment
+      description: |
+        Bearer grant required for a protected file; no authorization required for public files.
+        GET only; HEAD and Range downloads are not supported. Uses original filename.
+      security: [{DownloadToken: []}, {}]
+      responses:
+        '200':
+          description: Original bytes, application/octet-stream, always attachment
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+            Content-Length:
+              schema: {type: integer, format: int64}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    DownloadToken: {type: http, scheme: bearer, description: Grant from unlock, never put in URL.}
+    DeleteToken: {type: http, scheme: bearer, description: Secret returned once on upload, never put in URL.}
+  parameters:
+    FileID:
+      in: path
+      name: id
+      required: true
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{32}$'}
+  schemas:
+    File:
+      type: object
+      required: [id, name, size, created_at, expires_at, password_protected, scan_status, encryption]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        size: {type: integer, format: int64, minimum: 0}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        password_protected: {type: boolean}
+        scan_status: {type: string, enum: [clean, not_scanned]}
+        encryption: {type: string, enum: [server_side_aes_256_gcm]}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [invalid_input, access_denied, not_found, storage_full, file_too_large, busy, unsafe_file, scanner_unavailable, internal_error, rate_limited, origin_denied, query_parameters_not_supported, expected_octet_stream, expected_json, head_not_supported]
+  responses:
+    Error:
+      description: |
+        JSON application errors: 400 invalid input, 401 access denied, 403 origin denied,
+        404 unknown/expired/deleted file, 413 oversized upload, 415 content type,
+        422 infection, 429 rate limit, 500 internal error, 503 busy/scanner,
+        507 storage quota. 429 and busy include Retry-After.
+        Router/protocol errors (404 route, 405 method, malformed HTTP) may be plain text.
+        All application responses are no-store. API total limit 120/IP/minute.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
