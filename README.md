@@ -91,3 +91,11 @@ make check
 make build
 ```
 
+```sh
+npm ci
+npx playwright install chromium
+npm run format:check
+npm test
+make build
+npm run test:e2e
+```

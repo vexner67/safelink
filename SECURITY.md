@@ -22,5 +22,3 @@ Frame encryption uses Go's standard-library AES-GCM with automatically generated
 - Test backup restore, key matching, cleanup and revocation. Application TTL deletion is not forensic secure erasure and does not purge independent backups.
 
 ## Limits
-
-

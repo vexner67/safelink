@@ -28,4 +28,5 @@ Crypto tamper/truncation/wrong-password; storage restart/quota/lock/expiry; API 
 
 Источники: https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html ; https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html ; https://pkg.go.dev/crypto/cipher ; https://www.conventionalcommits.org/en/v1.0.0/
 
+## Следующий утвержденный этап
 
