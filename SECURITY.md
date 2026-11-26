@@ -4,7 +4,7 @@ Do not post passwords, keys, deletion tokens, access tokens or exploitable live 
 
 ## Trust boundaries
 
-All file types are opaque downloads. Filename controls reject path separators, control/format characters, invalid UTF-8 and oversized names. No MIME detection, preview, archive expansion or content execution occurs. Antivirus is optional and fail-closed when enabled. A successful scan means the scanner returned no detection under its current signatures and configuration, not a proof of safety.
+All file types are opaque downloads. Filename controls reject path separators, control/format characters, invalid UTF-8 and oversized names. The application performs no MIME preview, archive expansion or content execution. The optional ClamAV engine may inspect and unpack supported containers inside private scratch space under configured scan limits. Antivirus is optional and fail-closed when enabled. A successful scan means the scanner returned no detection under its current signatures and configuration, not a proof of safety.
 
 All uploads are encrypted at rest. Passwords derive wrapping keys; plaintext passwords and password-derived keys are never persisted. Public-file keys are wrapped with the master key; download tokens contain a file key encrypted with the master key, bound to a file ID and expiration. Links and deletion secrets contain 192 random bits. Metadata is not encrypted. Disk access permits offline password attacks on protected files; use high-entropy passwords and deliver them separately from links.
 

@@ -36,7 +36,7 @@ curl --fail -X POST http://localhost:8080/api/v1/files/FILE_ID/unlock \
 
 ## API
 
-Full machine-readable contract: [docs/openapi.yaml](docs/openapi.yaml). Upload is a raw request body, not multipart. Encode `X-File-Name` with percent encoding for non-ASCII filenames (JavaScript `encodeURIComponent`). Empty files are accepted. No extension allowlist: content is never executed, unpacked, rendered or served inline. Downloads always use `application/octet-stream` and `Content-Disposition: attachment`.
+Full machine-readable contract: [docs/openapi.yaml](docs/openapi.yaml). Upload is a raw request body, not multipart. Encode `X-File-Name` with percent encoding for non-ASCII filenames (JavaScript `encodeURIComponent`). Empty files are accepted. No extension allowlist: the application never executes, previews or serves content inline. The optional antivirus may inspect and unpack supported containers inside private scratch space under scan limits. Downloads always use `application/octet-stream` and `Content-Disposition: attachment`.
 
 | Method | Path | Behavior |
 | --- | --- | --- |
