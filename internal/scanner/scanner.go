@@ -26,7 +26,7 @@ type ClamAV struct {
 func (c ClamAV) Scan(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.Binary, "--no-summary", "--infected", "--", path)
+	cmd := exec.CommandContext(ctx, c.Binary, "--no-summary", "--infected", "--alert-exceeds-max=yes", "--alert-encrypted=yes", "--", path)
 	err := cmd.Run()
 	if err == nil {
 		return "clean", nil

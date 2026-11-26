@@ -2,7 +2,7 @@
 
 ## Run
 
-Requires Go 1.26+ on Linux or macOS and a private local filesystem. No external Go dependencies.
+Requires Go 1.27.4+ on Linux or macOS and a private local filesystem. No external Go dependencies.
 
 ```sh
 # Generate ONCE. Store in a secret manager; keep it for restarts and backups.
@@ -72,7 +72,7 @@ See [SECURITY.md](SECURITY.md), [architecture](docs/ARCHITECTURE.md), and the [i
 
 Server-side AES-256-GCM encryption, per-file random keys, authenticated frames with a mandatory terminator and frame index, password envelope PBKDF2-HMAC-SHA256 (600000 iterations, random 32-byte salt). The encrypted download is fully authenticated in a private temporary file **before** response bytes are sent. Metadata remains plaintext. This is **not end-to-end encryption**: the server receives file plaintext and passwords over TLS. No E2EE claim or automatically verified antivirus badge is appropriate.
 
-Optional ClamAV scans quarantine plaintext before publication. Exit 1 rejects infection; any other failure rejects the upload. No configured scanner returns `not_scanned`, never `clean`. Keep ClamAV signatures fresh using your operator-managed update process. ClamAV policy and scanning limits matter: tune its maximum file/scan size to cover the configured upload limit; encrypted archives and unsupported contents cannot be guaranteed clean. Signature scanning never proves a file harmless.
+Optional ClamAV scans quarantine plaintext before publication. Exit 1 rejects infection; any other failure rejects the upload. No configured scanner returns `not_scanned`, never `clean`. Keep ClamAV signatures fresh using your operator-managed update process. ClamAV policy and scanning limits matter: tune its maximum file/scan size to cover the configured upload limit. The adapter enables alerts for encrypted content and exceeded scan limits, rejecting these instead of marking them clean; unsupported contents still cannot be guaranteed clean. Signature scanning never proves a file harmless.
 
 Only one process may own a volume (advisory flock). The disk adapter publishes metadata+blob atomically, syncs before success, and recovers pending uploads/tombstones on restart. No NFS/shared mounts or horizontal replicas. A filesystem error can leave an operation outcome uncertain; reconcile the volume before restarting after disk failure. Metadata corruption makes startup fail rather than silently discard user data.
 
