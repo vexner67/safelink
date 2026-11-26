@@ -52,3 +52,24 @@ func TestPersistenceAndLimits(t *testing.T) {
 		t.Fatal("reclaimed quota", err)
 	}
 }
+
+func TestKeyIdentity(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	d, err := New(root, 100, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	key := make([]byte, 32)
+	if err = d.BindIdentity(key); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.BindIdentity(key); err != nil {
+		t.Fatal(err)
+	}
+	key[0] = 1
+	if d.BindIdentity(key) == nil {
+		t.Fatal("accepted different key")
+	}
+}

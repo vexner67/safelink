@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -40,6 +41,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer disk.Close()
+	fingerprint := sha256.Sum256(c.MasterKey)
+	if err = disk.BindIdentity(fingerprint[:]); err != nil {
+		return err
+	}
 	var scan app.Scanner = scanner.Disabled{}
 	if c.Scanner != "" {
 		scan = scanner.ClamAV{Binary: c.Scanner, Timeout: 30 * time.Second}
@@ -60,7 +65,6 @@ func run(log *slog.Logger) error {
 	server := &http.Server{Addr: c.Addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	server.BaseContext = nil
 	failures := make(chan error, 1)
 	go func() { log.Info("listening", "address", c.Addr); failures <- server.ListenAndServe() }()
 	ticker := time.NewTicker(time.Minute)

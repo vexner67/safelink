@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -74,7 +75,7 @@ func New(root string, quota int64, maxFiles int) (*Disk, error) {
 		return nil, err
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".pending-") {
+		if strings.HasPrefix(entry.Name(), ".pending-") || strings.HasPrefix(entry.Name(), ".deleted-") {
 			if err = os.RemoveAll(filepath.Join(root, "files", entry.Name())); err != nil {
 				return nil, err
 			}
@@ -230,12 +231,21 @@ func (d *Disk) remove(id string) error {
 	if err != nil {
 		return err
 	}
-	if err = os.RemoveAll(filepath.Join(d.root, "files", id)); err != nil {
+	parent := filepath.Join(d.root, "files")
+	tombstone := filepath.Join(parent, ".deleted-"+id)
+	if err = os.Rename(filepath.Join(parent, id), tombstone); err != nil {
+		return err
+	}
+	// Publish the revocation atomically before removing any part of the bundle.
+	if err = syncDir(parent); err != nil {
+		return err
+	}
+	if err = os.RemoveAll(tombstone); err != nil {
 		return err
 	}
 	d.used -= info.Size()
 	d.count--
-	return syncDir(filepath.Join(d.root, "files"))
+	return syncDir(parent)
 }
 func (d *Disk) Cleanup(now time.Time) error {
 	d.mu.Lock()
@@ -259,4 +269,45 @@ func (d *Disk) Cleanup(now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// BindIdentity fails closed when a data volume is paired with a different master key.
+// The caller supplies a non-secret fingerprint, never the master key itself.
+func (d *Disk) BindIdentity(identity []byte) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(identity) != 32 {
+		return errors.New("invalid key fingerprint")
+	}
+	path := filepath.Join(d.root, "key-id")
+	current, err := os.ReadFile(path)
+	if err == nil {
+		if !bytes.Equal(current, identity) {
+			return errors.New("master key does not match data volume")
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	if d.count != 0 {
+		return errors.New("existing data volume is missing key identity")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(identity)
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return syncDir(d.root)
 }
