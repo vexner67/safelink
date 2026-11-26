@@ -3,13 +3,12 @@ WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /safelink ./cmd/safelink \
-    && mkdir -m 0700 /data && chown 65532:65532 /data
+RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /safelink ./cmd/safelink
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
-RUN apk add --no-cache ca-certificates
+RUN apk add --no-cache ca-certificates \
+    && mkdir -p /data && chown 65532:65532 /data && chmod 0700 /data
 COPY --from=build /safelink /usr/local/bin/safelink
-COPY --from=build --chown=65532:65532 /data /data
 USER 65532:65532
 ENV SAFELINK_ADDR=0.0.0.0:8080 SAFELINK_DATA_DIR=/data
 EXPOSE 8080
