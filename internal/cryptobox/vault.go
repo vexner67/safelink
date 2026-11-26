@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/vexner67/safelink/internal/domain"
 	"io"
 )
 
@@ -19,11 +20,8 @@ const Iterations = 600000
 
 var ErrAuthentication = errors.New("authentication failed")
 
-type Envelope struct {
-	Version int    `json:"version"`
-	Salt    []byte `json:"salt,omitempty"`
-	Wrapped []byte `json:"wrapped"`
-}
+type Envelope = domain.Envelope
+
 type Vault struct{ master []byte }
 
 func New(master []byte) (*Vault, error) {
