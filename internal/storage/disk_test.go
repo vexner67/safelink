@@ -167,3 +167,56 @@ func TestPublishTransfersOwnershipAndEnforcesConcurrentQuota(t *testing.T) {
 		t.Fatal("accepted external staging", err)
 	}
 }
+
+func TestMetadataIndexDoesNotExposeMutableSlices(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	d, err := New(root, 100, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	m := domain.File{ID: cryptobox.ID(), Envelope: domain.Envelope{Wrapped: []byte{1}}, DeleteHash: []byte{2}}
+	if err = d.Put(m, bytes.NewReader([]byte("data"))); err != nil {
+		t.Fatal(err)
+	}
+	m.Envelope.Wrapped[0] = 9
+	got, err := d.Get(m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.DeleteHash[0] = 9
+	again, err := d.Get(m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Envelope.Wrapped[0] != 1 || again.DeleteHash[0] != 2 {
+		t.Fatal("metadata alias escaped")
+	}
+}
+func TestLowerFileLimitFailsWithoutDroppingData(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	d, err := New(root, 100, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = d.Put(domain.File{ID: cryptobox.ID()}, bytes.NewReader([]byte("data"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Close()
+	if other, err := New(root, 100, 1); err == nil {
+		other.Close()
+		t.Fatal("ignored index bound")
+	}
+	d, err = New(root, 100, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if d.count != 2 {
+		t.Fatal("data lost")
+	}
+}

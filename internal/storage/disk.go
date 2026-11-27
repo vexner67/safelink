@@ -93,6 +93,9 @@ func New(root string, quota int64, maxFiles int) (*Disk, error) {
 		if !ValidID(entry.Name()) || !entry.IsDir() {
 			return nil, errors.New("unexpected storage entry")
 		}
+		if d.count >= d.maxFiles {
+			return nil, errors.New("existing data exceeds configured file-count limit")
+		}
 		m, err := d.readMetadata(entry.Name())
 		if err != nil {
 			return nil, err

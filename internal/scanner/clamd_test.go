@@ -97,3 +97,38 @@ func TestClamdUnavailableFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClamdReplyDeadline(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "sl-cd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		connection, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer connection.Close()
+		io.Copy(io.Discard, connection)
+	}()
+	path := filepath.Join(dir, "input")
+	os.WriteFile(path, []byte("test"), 0600)
+	scan := Clamd{Socket: socket, Timeout: 20 * time.Millisecond}
+	if _, err = scan.Scan(context.Background(), path); !errors.Is(err, domain.ErrScan) {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("connection not closed on timeout")
+	}
+}

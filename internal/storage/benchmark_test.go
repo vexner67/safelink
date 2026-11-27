@@ -17,7 +17,7 @@ func BenchmarkMetadata(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer d.Close()
-	m := domain.File{ID: cryptobox.ID(), Name: "bench.bin", ExpiresAt: time.Now().Add(time.Hour)}
+	m := domain.File{ID: cryptobox.ID(), Name: "bench.bin", Envelope: domain.Envelope{Version: 1, Wrapped: make([]byte, 60), Salt: make([]byte, 32)}, DeleteHash: make([]byte, 32), ExpiresAt: time.Now().Add(time.Hour)}
 	if err = d.Put(m, bytes.NewReader([]byte("test"))); err != nil {
 		b.Fatal(err)
 	}
