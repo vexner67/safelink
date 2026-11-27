@@ -151,7 +151,7 @@ func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	ready := c.ScannerEnabled && h.s.Ready(ctx) == nil
-	respond(w, 200, map[string]any{"antivirus_enabled": c.ScannerEnabled, "antivirus_ready": ready, "max_file_size": c.MaxSize, "default_ttl_seconds": int64(c.DefaultTTL.Seconds()), "max_ttl_seconds": int64(c.MaxTTL.Seconds()), "min_password_bytes": 12, "encryption": "server_side_aes_256_gcm"})
+	respond(w, 200, map[string]any{"antivirus_enabled": c.ScannerEnabled, "antivirus_ready": ready, "max_file_size": c.MaxSize, "default_ttl_seconds": int64(c.DefaultTTL.Seconds()), "max_ttl_seconds": int64(c.MaxTTL.Seconds()), "min_password_characters": 1, "max_password_characters": 32, "encryption": "server_side_aes_256_gcm"})
 }
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	if !h.rate.allow("upload/"+clientIP(r.RemoteAddr), 10) {

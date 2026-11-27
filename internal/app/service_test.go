@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -191,5 +192,26 @@ func TestUnavailableScannerRejectsBeforeBody(t *testing.T) {
 	}
 	if body.read {
 		t.Fatal("read body despite unavailable antivirus")
+	}
+}
+
+func TestPasswordCharacterLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, password string
+		valid          bool
+	}{
+		{"unprotected", "", true},
+		{"single", "я", true},
+		{"ascii boundary", strings.Repeat("x", 32), true},
+		{"unicode boundary", strings.Repeat("🗝", 32), true},
+		{"too long", strings.Repeat("x", 33), false},
+		{"unicode too long", strings.Repeat("я", 33), false},
+		{"invalid UTF-8", string([]byte{0xff}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := validPassword(tc.password); got != tc.valid {
+				t.Fatalf("validPassword = %v, want %v", got, tc.valid)
+			}
+		})
 	}
 }

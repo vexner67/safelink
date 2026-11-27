@@ -75,7 +75,7 @@ func validName(name string) bool {
 	return true
 }
 func validPassword(p string) bool {
-	return p == "" || (utf8.ValidString(p) && len(p) >= 12 && len(p) <= 256)
+	return p == "" || (utf8.ValidString(p) && utf8.RuneCountInString(p) <= 32)
 }
 
 type Upload struct {

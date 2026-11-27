@@ -57,12 +57,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [max_file_size, default_ttl_seconds, max_ttl_seconds, min_password_bytes, encryption, antivirus_enabled, antivirus_ready]
+                required: [max_file_size, default_ttl_seconds, max_ttl_seconds, min_password_characters, max_password_characters, encryption, antivirus_enabled, antivirus_ready]
                 properties:
                   max_file_size: {type: integer, format: int64}
                   default_ttl_seconds: {type: integer}
                   max_ttl_seconds: {type: integer}
-                  min_password_bytes: {type: integer}
+                  min_password_characters: {type: integer, enum: [1]}
+                  max_password_characters: {type: integer, enum: [32]}
                   antivirus_enabled: {type: boolean, description: Whether upload scanning is configured; actual scan result is per file.}
                   antivirus_ready: {type: boolean, description: Whether the configured scanner and loaded signature age currently pass readiness checks.}
                   encryption: {type: string, enum: [server_side_aes_256_gcm]}
@@ -81,7 +82,7 @@ paths:
           schema: {type: string}
         - in: header
           name: X-File-Password
-          description: Optional percent-encoded password, 12–256 UTF-8 bytes after decoding.
+          description: Optional percent-encoded password, 1–32 Unicode characters after decoding.
           schema: {type: string, writeOnly: true}
         - in: header
           name: X-Expires-In

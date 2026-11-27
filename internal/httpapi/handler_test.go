@@ -105,7 +105,7 @@ func TestInputAndOrigin(t *testing.T) {
 	headers["X-File-Name"] = "..%2Fsecret"
 	expect(t, request(h, "POST", "/api/v1/files", nil, headers), 400)
 	headers["X-File-Name"] = "a.bin"
-	headers["X-File-Password"] = "short"
+	headers["X-File-Password"] = strings.Repeat("x", 33)
 	expect(t, request(h, "POST", "/api/v1/files", nil, headers), 400)
 	headers["X-File-Password"] = ""
 	headers["Origin"] = "https://evil.example"
