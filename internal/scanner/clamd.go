@@ -15,9 +15,10 @@ import (
 // Clamd reuses a trusted local daemon's loaded signature engine. No TCP plaintext transport.
 // The daemon must enforce encrypted-content and scan-limit alerts; see deploy/clamd.conf.example.
 type Clamd struct {
-	Socket   string
-	Timeout  time.Duration
-	MaxBytes int64
+	Socket         string
+	Timeout        time.Duration
+	MaxBytes       int64
+	MaxDatabaseAge time.Duration
 }
 
 func (c Clamd) Scan(ctx context.Context, path string) (string, error) {
@@ -27,6 +28,11 @@ func (c Clamd) Scan(ctx context.Context, path string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if c.MaxDatabaseAge > 0 {
+		if err := c.Ready(ctx); err != nil {
+			return "", domain.ErrScan
+		}
+	}
 	max := c.MaxBytes
 	if max <= 0 {
 		max = 100 << 20

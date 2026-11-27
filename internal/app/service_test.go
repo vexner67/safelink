@@ -8,6 +8,7 @@ import (
 	"github.com/vexner67/safelink/internal/domain"
 	"github.com/vexner67/safelink/internal/scanner"
 	"github.com/vexner67/safelink/internal/storage"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -171,5 +172,24 @@ func TestDisabledScannerNeedsOnlyCiphertextTemp(t *testing.T) {
 	case <-closed:
 	case <-time.After(time.Second):
 		t.Fatal("double close blocked")
+	}
+}
+
+type unavailableScanner struct{}
+
+func (unavailableScanner) Ready(context.Context) error                  { return domain.ErrScan }
+func (unavailableScanner) Scan(context.Context, string) (string, error) { return "", domain.ErrScan }
+
+type observedReader struct{ read bool }
+
+func (r *observedReader) Read(p []byte) (int, error) { r.read = true; return 0, io.EOF }
+func TestUnavailableScannerRejectsBeforeBody(t *testing.T) {
+	s, _ := makeService(t, unavailableScanner{})
+	body := &observedReader{}
+	if _, err := s.Upload(context.Background(), Upload{Name: "test.bin", Body: body}); !errors.Is(err, domain.ErrScan) {
+		t.Fatal(err)
+	}
+	if body.read {
+		t.Fatal("read body despite unavailable antivirus")
 	}
 }

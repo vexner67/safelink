@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -35,6 +36,7 @@ func New(s *app.Service, baseURL string, log *slog.Logger) (http.Handler, error)
 	h := &Handler{s: s, baseURL: strings.TrimRight(baseURL, "/"), origin: u.Scheme + "://" + u.Host, log: log, rate: limiter{entries: make(map[string]bucket)}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
+	mux.HandleFunc("GET /readyz", h.ready)
 	mux.HandleFunc("GET /api/v1/config", h.config)
 	mux.HandleFunc("POST /api/v1/files", h.upload)
 	mux.HandleFunc("GET /api/v1/files/{id}", h.metadata)
@@ -146,7 +148,10 @@ func info(m domain.File) fileInfo {
 }
 func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
 	c := h.s.Limits()
-	respond(w, 200, map[string]any{"antivirus_enabled": c.ScannerEnabled, "max_file_size": c.MaxSize, "default_ttl_seconds": int64(c.DefaultTTL.Seconds()), "max_ttl_seconds": int64(c.MaxTTL.Seconds()), "min_password_bytes": 12, "encryption": "server_side_aes_256_gcm"})
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	ready := c.ScannerEnabled && h.s.Ready(ctx) == nil
+	respond(w, 200, map[string]any{"antivirus_enabled": c.ScannerEnabled, "antivirus_ready": ready, "max_file_size": c.MaxSize, "default_ttl_seconds": int64(c.DefaultTTL.Seconds()), "max_ttl_seconds": int64(c.MaxTTL.Seconds()), "min_password_bytes": 12, "encryption": "server_side_aes_256_gcm"})
 }
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	if !h.rate.allow("upload/"+clientIP(r.RemoteAddr), 10) {
@@ -266,4 +271,18 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(204)
+}
+
+func (h *Handler) ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := h.s.Ready(ctx); err != nil {
+		respond(w, 503, map[string]string{"status": "unavailable", "antivirus": "unavailable"})
+		return
+	}
+	state := "disabled"
+	if h.s.Limits().ScannerEnabled {
+		state = "ready"
+	}
+	respond(w, 200, map[string]string{"status": "ok", "antivirus": state})
 }

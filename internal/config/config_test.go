@@ -6,6 +6,7 @@ import (
 )
 
 func TestConfigValidation(t *testing.T) {
+	t.Setenv("SAFELINK_ALLOW_UNSCANNED", "true")
 	t.Setenv("SAFELINK_MASTER_KEY", "")
 	if _, err := Load(); err == nil {
 		t.Fatal("missing key")
@@ -38,5 +39,19 @@ func TestScannerConfigurationIsUnambiguous(t *testing.T) {
 	c, err := Load()
 	if err != nil || !c.App.ScannerEnabled {
 		t.Fatal(c.App.ScannerEnabled, err)
+	}
+}
+
+func TestAntivirusRequiredByDefault(t *testing.T) {
+	t.Setenv("SAFELINK_MASTER_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("SAFELINK_CLAMSCAN", "")
+	t.Setenv("SAFELINK_CLAMD_SOCKET", "")
+	t.Setenv("SAFELINK_ALLOW_UNSCANNED", "false")
+	if _, err := Load(); err == nil {
+		t.Fatal("unsafe implicit mode")
+	}
+	t.Setenv("SAFELINK_ALLOW_UNSCANNED", "true")
+	if _, err := Load(); err != nil {
+		t.Fatal(err)
 	}
 }

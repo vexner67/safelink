@@ -115,6 +115,9 @@ func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 		return result, err
 	}
 	defer s.release()
+	if err := s.Ready(ctx); err != nil {
+		return result, domain.ErrScan
+	}
 	counted := &countingReader{r: io.LimitReader(&contextReader{ctx: ctx, r: in.Body}, s.cfg.MaxSize+1)}
 	var source io.Reader = counted
 	requiresFile := true
@@ -365,4 +368,14 @@ func (r *contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.r.Read(p)
+}
+
+// ReadinessChecker belongs to the application port, independent of the scanner adapter.
+type ReadinessChecker interface{ Ready(context.Context) error }
+
+func (s *Service) Ready(ctx context.Context) error {
+	if checker, ok := s.scanner.(ReadinessChecker); ok {
+		return checker.Ready(ctx)
+	}
+	return nil
 }

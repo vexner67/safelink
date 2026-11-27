@@ -30,8 +30,14 @@ func Load() (Config, error) {
 		return c, errors.New("use an absolute CLAMD_SOCKET or CLAMSCAN, not both")
 	}
 	c.App.ScannerEnabled = c.Scanner != "" || c.ClamdSocket != ""
+	allowUnscanned, err := strconv.ParseBool(value("SAFELINK_ALLOW_UNSCANNED", "false"))
+	if err != nil {
+		return c, errors.New("invalid ALLOW_UNSCANNED boolean")
+	}
+	if !c.App.ScannerEnabled && !allowUnscanned {
+		return c, errors.New("configure antivirus; ALLOW_UNSCANNED=true is only for explicit development use")
+	}
 	key := os.Getenv("SAFELINK_MASTER_KEY")
-	var err error
 	c.MasterKey, err = base64.StdEncoding.DecodeString(key)
 	if err != nil || len(c.MasterKey) != 32 {
 		return c, errors.New("SAFELINK_MASTER_KEY must be a base64-encoded 32-byte secret")

@@ -11,7 +11,7 @@ def main():
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         origin = f'http://127.0.0.1:{port}'
-        env = dict(os.environ, SAFELINK_MASTER_KEY=base64.b64encode(os.urandom(32)).decode(), SAFELINK_DATA_DIR=root + '/data', SAFELINK_ADDR=f'127.0.0.1:{port}', SAFELINK_PUBLIC_URL=origin, SAFELINK_CLAMSCAN='', SAFELINK_CLAMD_SOCKET='', SAFELINK_CONCURRENCY='4')
+        env = dict(os.environ, SAFELINK_MASTER_KEY=base64.b64encode(os.urandom(32)).decode(), SAFELINK_DATA_DIR=root + '/data', SAFELINK_ADDR=f'127.0.0.1:{port}', SAFELINK_PUBLIC_URL=origin, SAFELINK_ALLOW_UNSCANNED='true', SAFELINK_CLAMSCAN='', SAFELINK_CLAMD_SOCKET='', SAFELINK_CONCURRENCY='4')
         process = subprocess.Popen([str(pathlib.Path(args.binary).resolve())], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(100):
