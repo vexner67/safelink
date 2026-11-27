@@ -1,0 +1,26 @@
+name: antivirus-integration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  official-signatures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create ephemeral private configuration
+        run: |
+          python3 - <<'PY'
+          import base64, os, pathlib
+          pathlib.Path('work').mkdir(exist_ok=True)
+          descriptor = os.open('work/antivirus-ci.env', os.O_CREAT | os.O_WRONLY, 0o600)
+          with os.fdopen(descriptor, 'w') as target:
+              target.write('SAFELINK_MASTER_KEY=' + base64.b64encode(os.urandom(32)).decode() + '\nSAFELINK_PUBLIC_URL=http://127.0.0.1:38080\nSAFELINK_PORT=38080\n')
+          PY
+      - run: docker compose --env-file work/antivirus-ci.env -p safelink-av-ci up --build -d --wait --wait-timeout 300
+      - run: python3 scripts/check_antivirus.py --url http://127.0.0.1:38080 --exercise-outage --compose-project safelink-av-ci --env-file work/antivirus-ci.env
+      - if: failure()
+        run: docker compose --env-file work/antivirus-ci.env -p safelink-av-ci logs --tail 100 antivirus
+      - if: always()
+        run: docker compose --env-file work/antivirus-ci.env -p safelink-av-ci down -v

@@ -6,17 +6,48 @@ services:
     environment:
       SAFELINK_MASTER_KEY: ${SAFELINK_MASTER_KEY:?Set a persistent base64 32-byte master key}
       SAFELINK_PUBLIC_URL: ${SAFELINK_PUBLIC_URL:-http://localhost:8080}
+      SAFELINK_CLAMD_SOCKET: /run/safelink-clamd/clamd.sock
+      SAFELINK_ALLOW_UNSCANNED: "false"
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${SAFELINK_PORT:-8080}:8080"
     volumes:
       - safelink-data:/data
+      - antivirus-socket:/run/safelink-clamd:ro
+    depends_on:
+      antivirus:
+        condition: service_healthy
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     pids_limit: 64
     mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     stop_grace_period: 20s
+    restart: unless-stopped
+  antivirus:
+    build:
+      context: .
+      dockerfile: deploy/antivirus/Dockerfile
+    volumes:
+      - antivirus-database:/var/lib/clamav
+      - antivirus-socket:/run/safelink-clamd
+    tmpfs:
+      - /scratch:rw,noexec,nosuid,nodev,mode=0700,uid=65532,gid=65532,size=536870912
+      - /tmp:rw,noexec,nosuid,nodev,mode=0700,uid=65532,gid=65532,size=536870912
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 4g
+    stop_grace_period: 30s
     restart: unless-stopped
 volumes:
   safelink-data:
+  antivirus-database:
+  antivirus-socket:
