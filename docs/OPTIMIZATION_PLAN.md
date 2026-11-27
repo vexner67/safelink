@@ -1,11 +1,13 @@
-# optimization plan
+# план оптимизации
 
-## Goals and invariants
+## цель и условия
 
-Measure local CPU/allocation cost, temporary-file I/O and concurrent repository behavior before changing code. Compare the same benchmarks afterward; do not translate local throughput into production capacity claims. Preserve the existing encrypted format, PBKDF2 work factor, quota, atomic publication, expiry/revocation, scan fail-closed behavior and full authentication before any download response bytes. Preserve approved layout and lowercase copy.
+измерить затраты процессора, памяти и диска до изменений, устранить подтвержденные узкие места и повторить те же замеры. сохранить формат файлов, стоимость pbkdf2, квоты, атомарную публикацию, сроки, отзыв доступа и полную проверку целостности перед отправкой файла. внешний вид и правила надписей сохраняются.
 
-## Work sequence
+## выполненные этапы
 
-## Acceptance
+## критерии приемки
+
+старые файлы, grants и секреты удаления работают. неверный пароль и поврежденный файл отклоняются. конкурентная публикация не превышает квоту. остановленная загрузка не блокирует чтение метаданных другого файла. сканирование не обходится ради скорости. потоковый браузерный путь не вызывает response.blob. регрессии и границы измерений не скрываются.
 
 

@@ -22,3 +22,11 @@ Frame encryption uses Go's standard-library AES-GCM with automatically generated
 - Test backup restore, key matching, cleanup and revocation. Application TTL deletion is not forensic secure erasure and does not purge independent backups.
 
 ## Limits
+
+## Optimization invariants
+
+The encrypted framing format, PBKDF2 cost and full authentication before download response bytes are unchanged. Crypto buffers are per operation and plaintext buffers are cleared, without global sensitive-data pools. Only an explicitly file-free scanner adapter may skip plaintext quarantine; the disabled scanner is the sole such adapter. Disk publication reserves quota/count/ID before staging adoption or reader copying, transfers ownership of a private completed ciphertext file and atomically publishes its metadata bundle. Cached metadata is privately copied on return and rebuilt from durable records at startup.
+
+Persistent clamd is optional, local Unix-socket-only and trusted. Its effective configuration must enable encrypted-content and scan-limit alerts; the client cannot prove those settings remotely. See deploy/clamd.conf.example. A socket/deadline/protocol/infection failure rejects publication. No TCP plaintext scanning endpoint is provided.
+
+

@@ -61,6 +61,7 @@ Full machine-readable contract: [docs/openapi.yaml](docs/openapi.yaml). Upload i
 | `SAFELINK_MAX_FILES` | `10000` | Count quota, including expired files until cleanup |
 | `SAFELINK_CONCURRENCY` | `4` | Shared upload/unlock/download operation limit |
 | `SAFELINK_CLAMSCAN` | unset | Absolute path to trusted `clamscan` executable |
+| `SAFELINK_CLAMD_SOCKET` | unset | Absolute Unix socket path for a persistent trusted clamd; mutually exclusive with CLAMSCAN |
 
 Default TTL 24 hours, maximum 7 days, minimum 60 seconds. Expired links immediately return 404; physical cleanup runs at startup and every minute. Limits: 120 API requests/IP/minute, 10 uploads/IP/minute, 10 unlocks/IP/minute and 10 unlocks/file/minute. IPv6 grouped by /64. X-Forwarded-For is intentionally ignored; behind a proxy, enforce client-specific limits at the proxy since the backend sees its address. The in-memory limiter caps tracking at 10000 buckets and fails closed when full.
 
@@ -99,3 +100,15 @@ npm test
 make build
 npm run test:e2e
 ```
+
+## Performance and persistent scanning
+
+See [optimization plan](docs/OPTIMIZATION_PLAN.md) and [measured results](docs/OPTIMIZATION_RESULTS.md). `make bench` repeats allocation/throughput benchmarks; `make load-check` runs an isolated loopback workload with sampled process RSS. These are development measurements, not production capacity certification.
+
+Without a scanner, upload bytes are encrypted directly into a private ciphertext staging file. The disk repository reserves exact quota and transfers that file by atomic rename instead of copying it. Scanners retain plaintext quarantine. Metadata is loaded into a bounded in-memory index at startup; reducing MAX_FILES below the existing volume count fails startup and requires correcting the limit. Do not externally modify metadata while the process runs.
+
+For repeated antivirus scans, run a dedicated trusted clamd with [deploy/clamd.conf.example](deploy/clamd.conf.example), provision current signatures, create its private socket/scratch directories, and set `SAFELINK_CLAMD_SOCKET=/run/safelink-clamd/clamd.sock`. Clear `SAFELINK_CLAMSCAN` when using the scanner Docker image, which sets it by default. Mount the private Unix socket into the service container with permissions allowing the service account to connect. No TCP clamd transport is exposed by the adapter.
+
+The daemon owns the scan policy: **AlertEncrypted yes** and **AlertExceedsMax yes** are required to preserve rejection of encrypted/unscannable content. Align StreamMaxLength, MaxFileSize and MaxScanSize with the application's upload limit. Keep signatures current and allow enough engine memory/scratch for concurrent scans. The client cannot infer the daemon's effective configuration; the daemon and its configuration are part of the trusted deployment. Missing socket, timeout, malformed response, stream-limit error or infection prevents publication. Clamscan remains supported as fallback but still loads its engine per process.
+
+

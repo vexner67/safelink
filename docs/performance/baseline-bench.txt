@@ -1,0 +1,30 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/vexner67/safelink/internal/cryptobox
+cpu: Apple M4
+BenchmarkEncrypt1MiB-10    	    5584	    211344 ns/op	4961.47 MB/s	 1248319 B/op	      72 allocs/op
+BenchmarkEncrypt1MiB-10    	    5792	    208759 ns/op	5022.90 MB/s	 1248317 B/op	      72 allocs/op
+BenchmarkEncrypt1MiB-10    	    5674	    208802 ns/op	5021.86 MB/s	 1248317 B/op	      72 allocs/op
+BenchmarkDecrypt1MiB-10    	    4726	    259593 ns/op	4039.30 MB/s	 2231303 B/op	      88 allocs/op
+BenchmarkDecrypt1MiB-10    	    4657	    257396 ns/op	4073.78 MB/s	 2231303 B/op	      88 allocs/op
+BenchmarkDecrypt1MiB-10    	    4612	    257681 ns/op	4069.29 MB/s	 2231304 B/op	      88 allocs/op
+PASS
+ok  	github.com/vexner67/safelink/internal/cryptobox	7.730s
+goos: darwin
+goarch: arm64
+pkg: github.com/vexner67/safelink/internal/app
+cpu: Apple M4
+BenchmarkUpload1MiB-10    	      45	  25618370 ns/op	  40.93 MB/s	 1329778 B/op	     190 allocs/op
+BenchmarkUpload1MiB-10    	      48	  25408347 ns/op	  41.27 MB/s	 1329785 B/op	     187 allocs/op
+BenchmarkUpload1MiB-10    	      50	  25214837 ns/op	  41.59 MB/s	 1329336 B/op	     186 allocs/op
+PASS
+ok  	github.com/vexner67/safelink/internal/app	4.035s
+goos: darwin
+goarch: arm64
+pkg: github.com/vexner67/safelink/internal/storage
+cpu: Apple M4
+BenchmarkMetadata-10    	   68998	     15863 ns/op	    1493 B/op	      14 allocs/op
+BenchmarkMetadata-10    	   75610	     15890 ns/op	    1493 B/op	      14 allocs/op
+BenchmarkMetadata-10    	   75372	     15922 ns/op	    1494 B/op	      14 allocs/op
+PASS
+ok  	github.com/vexner67/safelink/internal/storage	4.534s

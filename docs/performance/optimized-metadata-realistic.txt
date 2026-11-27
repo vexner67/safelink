@@ -1,0 +1,9 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/vexner67/safelink/internal/storage
+cpu: Apple M4
+BenchmarkMetadata-10    	11674921	        97.86 ns/op	     128 B/op	       3 allocs/op
+BenchmarkMetadata-10    	12214185	        98.52 ns/op	     128 B/op	       3 allocs/op
+BenchmarkMetadata-10    	12168061	        98.78 ns/op	     128 B/op	       3 allocs/op
+PASS
+ok  	github.com/vexner67/safelink/internal/storage	4.439s

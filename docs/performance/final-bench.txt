@@ -1,0 +1,21 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/vexner67/safelink/internal/cryptobox
+cpu: Apple M4
+BenchmarkEncrypt1MiB-10    	    7606	    154535 ns/op	6785.36 MB/s	  140689 B/op	       7 allocs/op
+BenchmarkEncrypt1MiB-10    	    7788	    153215 ns/op	6843.80 MB/s	  140688 B/op	       7 allocs/op
+BenchmarkEncrypt1MiB-10    	    7801	    154402 ns/op	6791.21 MB/s	  140688 B/op	       7 allocs/op
+BenchmarkDecrypt1MiB-10    	    8403	    139334 ns/op	7525.64 MB/s	  140696 B/op	       9 allocs/op
+BenchmarkDecrypt1MiB-10    	    8730	    140469 ns/op	7464.80 MB/s	  140696 B/op	       9 allocs/op
+BenchmarkDecrypt1MiB-10    	    8676	    139551 ns/op	7513.95 MB/s	  140697 B/op	       9 allocs/op
+PASS
+ok  	github.com/vexner67/safelink/internal/cryptobox	7.566s
+goos: darwin
+goarch: arm64
+pkg: github.com/vexner67/safelink/internal/app
+cpu: Apple M4
+BenchmarkUpload1MiB-10    	      62	  22316986 ns/op	  46.99 MB/s	  152297 B/op	     111 allocs/op
+BenchmarkUpload1MiB-10    	      56	  22283124 ns/op	  47.06 MB/s	  152071 B/op	     108 allocs/op
+BenchmarkUpload1MiB-10    	      57	  23327183 ns/op	  44.95 MB/s	  152043 B/op	     108 allocs/op
+PASS
+ok  	github.com/vexner67/safelink/internal/app	4.357s

@@ -8,3 +8,10 @@ test:
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 go build -trimpath -o bin/safelink ./cmd/safelink
+
+.PHONY: bench load-check
+bench:
+	go test ./internal/cryptobox ./internal/app ./internal/storage -run '^$$' -bench . -benchmem -count 3
+load-check: build
+	mkdir -p work/optimization
+	python3 scripts/load_check.py --output work/optimization/current-load.json
