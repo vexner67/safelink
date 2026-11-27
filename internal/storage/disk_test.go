@@ -5,7 +5,9 @@ import (
 	"errors"
 	"github.com/vexner67/safelink/internal/cryptobox"
 	"github.com/vexner67/safelink/internal/domain"
+	"io"
 	"os"
+	"sync"
 	"testing"
 	"time"
 )
@@ -71,5 +73,97 @@ func TestKeyIdentity(t *testing.T) {
 	key[0] = 1
 	if d.BindIdentity(key) == nil {
 		t.Fatal("accepted different key")
+	}
+}
+
+type pausedReader struct {
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (r *pausedReader) Read(p []byte) (int, error) { close(r.started); <-r.resume; return 0, io.EOF }
+func TestSlowCopyDoesNotBlockMetadata(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	d, err := New(root, 100, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	m := domain.File{ID: cryptobox.ID()}
+	if err = d.Put(m, bytes.NewReader([]byte("existing"))); err != nil {
+		t.Fatal(err)
+	}
+	reader := &pausedReader{started: make(chan struct{}), resume: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- d.Put(domain.File{ID: cryptobox.ID()}, reader) }()
+	<-reader.started
+	read := make(chan error, 1)
+	go func() { _, err := d.Get(m.ID); read <- err }()
+	select {
+	case err = <-read:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		close(reader.resume)
+		<-done
+		t.Fatal("metadata blocked behind upload")
+	}
+	close(reader.resume)
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+func TestPublishTransfersOwnershipAndEnforcesConcurrentQuota(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	d, err := New(root, 100, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var wg sync.WaitGroup
+	results := make(chan error, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f, err := d.Temp()
+			if err != nil {
+				results <- err
+				return
+			}
+			defer f.Close()
+			defer os.Remove(f.Name())
+			if _, err = f.Write(make([]byte, 60)); err != nil {
+				results <- err
+				return
+			}
+			results <- d.Publish(domain.File{ID: cryptobox.ID()}, f.Name())
+		}()
+	}
+	wg.Wait()
+	close(results)
+	ok, quota := 0, 0
+	for err := range results {
+		if err == nil {
+			ok++
+		} else if errors.Is(err, domain.ErrQuota) {
+			quota++
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if ok != 1 || quota != 1 {
+		t.Fatal(ok, quota)
+	}
+	external, err := os.CreateTemp(t.TempDir(), "foreign")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer external.Close()
+	if err = d.Publish(domain.File{ID: cryptobox.ID()}, external.Name()); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatal("accepted external staging", err)
 	}
 }

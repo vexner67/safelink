@@ -148,3 +148,28 @@ func TestTamperedBlobDoesNotDownload(t *testing.T) {
 		t.Fatal("tampered download")
 	}
 }
+
+func TestDisabledScannerNeedsOnlyCiphertextTemp(t *testing.T) {
+	s, d := makeService(t, scanner.Disabled{})
+	calls := 0
+	s.temp = func() (*os.File, error) { calls++; return d.Temp() }
+	created, err := s.Upload(context.Background(), Upload{Name: "test.bin", Body: bytes.NewReader([]byte("test"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatal("unexpected plaintext spool", calls)
+	}
+	download, err := s.Download(context.Background(), created.File.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	download.Close()
+	closed := make(chan struct{})
+	go func() { download.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("double close blocked")
+	}
+}

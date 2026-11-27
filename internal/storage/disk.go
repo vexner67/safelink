@@ -4,7 +4,6 @@ package storage
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,16 +19,26 @@ import (
 )
 
 type Disk struct {
-	mu              sync.Mutex
+	mu              sync.RWMutex
 	root            string
 	lock            *os.File
 	quota, used     int64
 	maxFiles, count int
+	files           map[string]domain.File
+	pending         map[string]struct{}
 }
 
 func ValidID(id string) bool {
-	b, err := base64.RawURLEncoding.DecodeString(id)
-	return err == nil && len(b) == 24 && base64.RawURLEncoding.EncodeToString(b) == id
+	if len(id) != 32 {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 func New(root string, quota int64, maxFiles int) (*Disk, error) {
 	if quota <= 0 || maxFiles <= 0 {
@@ -53,7 +62,7 @@ func New(root string, quota int64, maxFiles int) (*Disk, error) {
 		lock.Close()
 		return nil, errors.New("data directory already locked")
 	}
-	d := &Disk{root: root, lock: lock, quota: quota, maxFiles: maxFiles}
+	d := &Disk{root: root, lock: lock, quota: quota, maxFiles: maxFiles, files: make(map[string]domain.File), pending: make(map[string]struct{})}
 	ok := false
 	defer func() {
 		if !ok {
@@ -84,7 +93,7 @@ func New(root string, quota int64, maxFiles int) (*Disk, error) {
 		if !ValidID(entry.Name()) || !entry.IsDir() {
 			return nil, errors.New("unexpected storage entry")
 		}
-		m, err := d.get(entry.Name())
+		m, err := d.readMetadata(entry.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -92,6 +101,7 @@ func New(root string, quota int64, maxFiles int) (*Disk, error) {
 		if err != nil {
 			return nil, err
 		}
+		d.files[m.ID] = m
 		d.used += blob.Size()
 		d.count++
 	}
@@ -111,41 +121,61 @@ func syncDir(path string) error {
 	defer f.Close()
 	return f.Sync()
 }
-func (d *Disk) Put(m domain.File, src io.Reader) error {
+
+// reserve charges quota and count before I/O; readers never wait for bulk writes.
+func (d *Disk) reserve(m domain.File, size int64) (int64, error) {
 	if !ValidID(m.ID) || m.Size < 0 {
-		return domain.ErrInvalid
+		return 0, domain.ErrInvalid
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.count >= d.maxFiles {
-		return domain.ErrQuota
+	if _, ok := d.files[m.ID]; ok {
+		return 0, errors.New("duplicate file ID")
 	}
-	if _, err := os.Stat(d.path(m.ID, "blob")); !os.IsNotExist(err) {
-		return errors.New("duplicate ID or storage failure")
+	if _, ok := d.pending[m.ID]; ok {
+		return 0, errors.New("duplicate pending ID")
 	}
+	available := d.quota - d.used
+	if d.count >= d.maxFiles || available < 0 {
+		return 0, domain.ErrQuota
+	}
+	if size < 0 {
+		size = available
+	}
+	if size > available {
+		return 0, domain.ErrQuota
+	}
+	d.used += size
+	d.count++
+	d.pending[m.ID] = struct{}{}
+	return size, nil
+}
+func (d *Disk) publish(m domain.File, size int64, write func(string, int64) (int64, error)) error {
+	reserved, err := d.reserve(m, size)
+	if err != nil {
+		return err
+	}
+	published := false
+	defer func() {
+		if !published {
+			d.mu.Lock()
+			delete(d.pending, m.ID)
+			d.used -= reserved
+			d.count--
+			d.mu.Unlock()
+		}
+	}()
 	dir, err := os.MkdirTemp(filepath.Join(d.root, "files"), ".pending-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	f, err := os.OpenFile(filepath.Join(dir, "blob"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	n, err := write(filepath.Join(dir, "blob"), reserved)
 	if err != nil {
 		return err
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(src, d.quota-d.used+1))
-	syncErr := f.Sync()
-	closeErr := f.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if n > d.quota-d.used {
+	if n > reserved {
 		return domain.ErrQuota
-	}
-	if syncErr != nil {
-		return syncErr
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -156,8 +186,8 @@ func (d *Disk) Put(m domain.File, src io.Reader) error {
 		return err
 	}
 	_, writeErr := mf.Write(data)
-	syncErr = mf.Sync()
-	closeErr = mf.Close()
+	syncErr := mf.Sync()
+	closeErr := mf.Close()
 	if writeErr != nil {
 		return writeErr
 	}
@@ -170,14 +200,97 @@ func (d *Disk) Put(m domain.File, src io.Reader) error {
 	if err = syncDir(dir); err != nil {
 		return err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if err = os.Rename(dir, filepath.Join(d.root, "files", m.ID)); err != nil {
 		return err
 	}
-	d.used += n
-	d.count++
+	d.files[m.ID] = cloneFile(m)
+	delete(d.pending, m.ID)
+	d.used -= reserved - n
+	published = true
 	return syncDir(filepath.Join(d.root, "files"))
 }
-func (d *Disk) get(id string) (domain.File, error) {
+func (d *Disk) Put(m domain.File, src io.Reader) error {
+	// A generic reader has unknown size: reserve the available budget conservatively.
+	// Production uploads use Publish with an exact ciphertext size.
+	return d.publish(m, -1, func(dest string, limit int64) (int64, error) {
+		f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return 0, err
+		}
+		n, copyErr := io.Copy(f, io.LimitReader(src, limit+1))
+		syncErr := f.Sync()
+		closeErr := f.Close()
+		if copyErr != nil {
+			return n, copyErr
+		}
+		if n > limit {
+			return n, domain.ErrQuota
+		}
+		if syncErr != nil {
+			return n, syncErr
+		}
+		return n, closeErr
+	})
+}
+
+// Publish transfers ownership of a completed service staging file, avoiding a full copy.
+// The caller must not write to the file again, including through an existing descriptor.
+func (d *Disk) Publish(m domain.File, source string) error {
+	absolute, err := filepath.Abs(source)
+	if err != nil {
+		return err
+	}
+	staging, err := filepath.Abs(filepath.Join(d.root, "staging"))
+	if err != nil {
+		return err
+	}
+	if filepath.Dir(absolute) != staging {
+		return domain.ErrInvalid
+	}
+	info, err := os.Lstat(absolute)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return domain.ErrInvalid
+	}
+	return d.publish(m, info.Size(), func(dest string, _ int64) (int64, error) {
+		f, err := os.OpenFile(absolute, os.O_RDWR, 0)
+		if err != nil {
+			return 0, err
+		}
+		current, statErr := f.Stat()
+		if statErr != nil {
+			f.Close()
+			return 0, statErr
+		}
+		if !os.SameFile(info, current) || current.Size() != info.Size() {
+			f.Close()
+			return 0, domain.ErrInvalid
+		}
+		syncErr := f.Sync()
+		closeErr := f.Close()
+		if syncErr != nil {
+			return 0, syncErr
+		}
+		if closeErr != nil {
+			return 0, closeErr
+		}
+		if err = os.Rename(absolute, dest); err != nil {
+			return 0, err
+		}
+		return info.Size(), nil
+	})
+}
+func cloneFile(m domain.File) domain.File {
+	m.Envelope.Salt = bytes.Clone(m.Envelope.Salt)
+	m.Envelope.Wrapped = bytes.Clone(m.Envelope.Wrapped)
+	m.DeleteHash = bytes.Clone(m.DeleteHash)
+	return m
+}
+func (d *Disk) readMetadata(id string) (domain.File, error) {
 	var m domain.File
 	if !ValidID(id) {
 		return m, domain.ErrNotFound
@@ -199,16 +312,20 @@ func (d *Disk) get(id string) (domain.File, error) {
 	return m, nil
 }
 func (d *Disk) Get(id string) (domain.File, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.get(id)
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	m, ok := d.files[id]
+	if !ok {
+		return domain.File{}, domain.ErrNotFound
+	}
+	return cloneFile(m), nil
 }
 func (d *Disk) Open(id string) (io.ReadCloser, error) {
-	if !ValidID(id) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if _, ok := d.files[id]; !ok {
 		return nil, domain.ErrNotFound
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	f, err := os.Open(d.path(id, "blob"))
 	if os.IsNotExist(err) {
 		return nil, domain.ErrNotFound
@@ -224,6 +341,9 @@ func (d *Disk) Delete(id string) error {
 	return d.remove(id)
 }
 func (d *Disk) remove(id string) error {
+	if _, ok := d.files[id]; !ok {
+		return domain.ErrNotFound
+	}
 	info, err := os.Stat(d.path(id, "blob"))
 	if os.IsNotExist(err) {
 		return domain.ErrNotFound
@@ -243,29 +363,23 @@ func (d *Disk) remove(id string) error {
 	if err = os.RemoveAll(tombstone); err != nil {
 		return err
 	}
+	delete(d.files, id)
 	d.used -= info.Size()
 	d.count--
 	return syncDir(parent)
 }
 func (d *Disk) Cleanup(now time.Time) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	entries, err := os.ReadDir(filepath.Join(d.root, "files"))
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if !ValidID(entry.Name()) {
-			continue
-		}
-		m, err := d.get(entry.Name())
-		if err != nil {
-			return err
-		}
+	d.mu.RLock()
+	expired := make([]string, 0)
+	for id, m := range d.files {
 		if !now.Before(m.ExpiresAt) {
-			if err = d.remove(m.ID); err != nil {
-				return err
-			}
+			expired = append(expired, id)
+		}
+	}
+	d.mu.RUnlock()
+	for _, id := range expired {
+		if err := d.Delete(id); err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
 		}
 	}
 	return nil

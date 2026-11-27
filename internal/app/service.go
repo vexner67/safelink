@@ -89,6 +89,17 @@ type Created struct {
 }
 
 func discard(f *os.File) { f.Close(); os.Remove(f.Name()) }
+
+// StagedPublisher explicitly transfers ownership of a completed ciphertext file.
+// Other repositories continue to support the generic Reader-based domain port.
+type StagedPublisher interface {
+	Publish(domain.File, string) error
+}
+
+// FileScanPolicy can opt out of plaintext quarantine only when the adapter needs no file.
+// An unknown scanner is always treated as requiring quarantine.
+type FileScanPolicy interface{ RequiresFile() bool }
+
 func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 	var result Created
 	if !validName(in.Name) || !validPassword(in.Password) {
@@ -104,27 +115,42 @@ func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 		return result, err
 	}
 	defer s.release()
-	plain, err := s.temp()
-	if err != nil {
-		return result, err
+	counted := &countingReader{r: io.LimitReader(&contextReader{ctx: ctx, r: in.Body}, s.cfg.MaxSize+1)}
+	var source io.Reader = counted
+	requiresFile := true
+	if policy, ok := s.scanner.(FileScanPolicy); ok {
+		requiresFile = policy.RequiresFile()
 	}
-	defer discard(plain)
-	n, err := io.Copy(plain, io.LimitReader(&contextReader{ctx: ctx, r: in.Body}, s.cfg.MaxSize+1))
-	if err != nil {
-		return result, err
-	}
-	if n > s.cfg.MaxSize {
-		return result, domain.ErrTooLarge
-	}
-	if err = ctx.Err(); err != nil {
-		return result, err
-	}
-	status, err := s.scanner.Scan(ctx, plain.Name())
-	if err != nil {
-		return result, err
-	}
-	if _, err = plain.Seek(0, 0); err != nil {
-		return result, err
+	var status string
+	if requiresFile {
+		plain, err := s.temp()
+		if err != nil {
+			return result, err
+		}
+		defer discard(plain)
+		if _, err = io.Copy(plain, counted); err != nil {
+			return result, err
+		}
+		if counted.n > s.cfg.MaxSize {
+			return result, domain.ErrTooLarge
+		}
+		if err = ctx.Err(); err != nil {
+			return result, err
+		}
+		status, err = s.scanner.Scan(ctx, plain.Name())
+		if err != nil {
+			return result, err
+		}
+		if _, err = plain.Seek(0, 0); err != nil {
+			return result, err
+		}
+		source = &contextReader{ctx: ctx, r: plain}
+	} else {
+		var err error
+		status, err = s.scanner.Scan(ctx, "")
+		if err != nil {
+			return result, err
+		}
 	}
 	id := s.randomID()
 	key, envelope, err := s.vault.NewKey(id, in.Password)
@@ -137,23 +163,41 @@ func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 		return result, err
 	}
 	defer discard(encrypted)
-	if err = s.vault.Encrypt(encrypted, &contextReader{ctx: ctx, r: plain}, key, id); err != nil {
+	if err = s.vault.Encrypt(encrypted, source, key, id); err != nil {
 		return result, err
 	}
-	if _, err = encrypted.Seek(0, 0); err != nil {
+	if counted.n > s.cfg.MaxSize {
+		return result, domain.ErrTooLarge
+	}
+	if err = ctx.Err(); err != nil {
 		return result, err
 	}
 	secret := s.randomID()
 	hash := sha256.Sum256([]byte(secret))
 	now := s.now().UTC()
-	m := domain.File{ID: id, Name: in.Name, Size: n, CreatedAt: now, ExpiresAt: now.Add(in.TTL), ScanStatus: status, Envelope: envelope, DeleteHash: hash[:]}
-	if err = ctx.Err(); err != nil {
-		return result, err
+	m := domain.File{ID: id, Name: in.Name, Size: counted.n, CreatedAt: now, ExpiresAt: now.Add(in.TTL), ScanStatus: status, Envelope: envelope, DeleteHash: hash[:]}
+	if publisher, ok := s.repo.(StagedPublisher); ok {
+		err = publisher.Publish(m, encrypted.Name())
+	} else {
+		if _, err = encrypted.Seek(0, 0); err == nil {
+			err = s.repo.Put(m, encrypted)
+		}
 	}
-	if err = s.repo.Put(m, encrypted); err != nil {
+	if err != nil {
 		return result, err
 	}
 	return Created{File: m, DeleteToken: secret}, nil
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	r.n += int64(n)
+	return n, err
 }
 func (s *Service) Metadata(id string) (domain.File, error) {
 	m, err := s.repo.Get(id)
@@ -218,7 +262,7 @@ type Download struct {
 	once    sync.Once
 }
 
-func (d *Download) Close() { discard(d.Body); d.release() }
+func (d *Download) Close() { d.once.Do(func() { discard(d.Body); d.release() }) }
 func (s *Service) Download(ctx context.Context, id, token string) (*Download, error) {
 	if err := s.acquire(); err != nil {
 		return nil, err

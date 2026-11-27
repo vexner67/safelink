@@ -14,6 +14,8 @@ import (
 
 type Disabled struct{}
 
+func (Disabled) RequiresFile() bool { return false }
+
 func (Disabled) Scan(ctx context.Context, path string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
