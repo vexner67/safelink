@@ -127,44 +127,55 @@ func (v *Vault) Encrypt(dst io.Writer, src io.Reader, key []byte, id string) err
 	if err != nil {
 		return err
 	}
-	buf := make([]byte, ChunkSize)
-	defer clear(buf)
+	plain := make([]byte, ChunkSize)
+	defer clear(plain)
+	frame := make([]byte, 4, 4+ChunkSize+a.Overhead())
+	aad := blockAAD(id, 0, 0)
 	for index := uint64(0); ; {
-		n, readErr := io.ReadFull(src, buf)
+		n, readErr := io.ReadFull(src, plain)
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 			return readErr
 		}
 		if n > 0 {
-			if err := writeFrame(dst, a, buf[:n], id, index); err != nil {
+			if err := writeFrame(dst, a, plain[:n], frame, aad, index); err != nil {
 				return err
 			}
 			index++
 		}
 		if readErr != nil {
-			return writeFrame(dst, a, nil, id, index)
+			return writeFrame(dst, a, nil, frame, aad, index)
 		}
 	}
 }
-func writeFrame(w io.Writer, a cipher.AEAD, p []byte, id string, index uint64) error {
-	header := binary.BigEndian.AppendUint32(nil, uint32(len(p)))
-	sealed := a.Seal(nil, nil, p, blockAAD(id, index, uint32(len(p))))
-	if _, err := w.Write(header); err != nil {
-		return err
+func frameAAD(aad []byte, index uint64, length uint32) {
+	binary.BigEndian.PutUint64(aad[len(aad)-12:], index)
+	binary.BigEndian.PutUint32(aad[len(aad)-4:], length)
+}
+func writeFrame(w io.Writer, a cipher.AEAD, p, frame, aad []byte, index uint64) error {
+	binary.BigEndian.PutUint32(frame[:4], uint32(len(p)))
+	frameAAD(aad, index, uint32(len(p)))
+	frame = a.Seal(frame[:4], nil, p, aad)
+	n, err := w.Write(frame)
+	if err == nil && n != len(frame) {
+		return io.ErrShortWrite
 	}
-	_, err := w.Write(sealed)
 	return err
 }
 
-// Decrypt rejects reordered frames, truncation, trailing data and oversized output.
-// Callers must verify the entire output before sending any plaintext to a client.
+// Decrypt verifies all frames and the final marker before its caller publishes any bytes.
+// Buffers belong to this operation only; plaintext is never retained in a global pool.
 func (v *Vault) Decrypt(dst io.Writer, src io.Reader, key []byte, id string, max int64) error {
 	a, err := aead(key)
 	if err != nil {
 		return err
 	}
+	sealed := make([]byte, ChunkSize+a.Overhead())
+	plain := make([]byte, ChunkSize)
+	defer clear(plain)
+	aad := blockAAD(id, 0, 0)
+	var header [4]byte
 	var total int64
 	for index := uint64(0); ; index++ {
-		var header [4]byte
 		if _, err := io.ReadFull(src, header[:]); err != nil {
 			return fmt.Errorf("frame header: %w", ErrAuthentication)
 		}
@@ -172,17 +183,17 @@ func (v *Vault) Decrypt(dst io.Writer, src io.Reader, key []byte, id string, max
 		if n > ChunkSize {
 			return ErrAuthentication
 		}
-		sealed := make([]byte, int(n)+a.Overhead())
-		if _, err := io.ReadFull(src, sealed); err != nil {
+		frame := sealed[:int(n)+a.Overhead()]
+		if _, err := io.ReadFull(src, frame); err != nil {
 			return ErrAuthentication
 		}
-		p, err := a.Open(nil, nil, sealed, blockAAD(id, index, n))
+		frameAAD(aad, index, n)
+		p, err := a.Open(plain[:0], nil, frame, aad)
 		if err != nil {
 			return ErrAuthentication
 		}
 		total += int64(len(p))
 		if total > max {
-			clear(p)
 			return ErrAuthentication
 		}
 		if n == 0 {
@@ -193,10 +204,12 @@ func (v *Vault) Decrypt(dst io.Writer, src io.Reader, key []byte, id string, max
 			}
 			return nil
 		}
-		_, err = dst.Write(p)
-		clear(p)
+		written, err := dst.Write(p)
 		if err != nil {
 			return err
+		}
+		if written != len(p) {
+			return io.ErrShortWrite
 		}
 	}
 }
