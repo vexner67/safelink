@@ -239,7 +239,8 @@ func (d *Disk) Put(m domain.File, src io.Reader) error {
 }
 
 // Publish transfers ownership of a completed service staging file, avoiding a full copy.
-// The caller must not write to the file again, including through an existing descriptor.
+// A valid owned source is consumed even on failure. The caller must only close its
+// descriptor afterward, never write to it or remove/reuse its old pathname.
 func (d *Disk) Publish(m domain.File, source string) error {
 	absolute, err := filepath.Abs(source)
 	if err != nil {
@@ -259,6 +260,12 @@ func (d *Disk) Publish(m domain.File, source string) error {
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		return domain.ErrInvalid
 	}
+	moved := false
+	defer func() {
+		if !moved {
+			os.Remove(absolute)
+		}
+	}()
 	return d.publish(m, info.Size(), func(dest string, _ int64) (int64, error) {
 		f, err := os.OpenFile(absolute, os.O_RDWR, 0)
 		if err != nil {
@@ -284,6 +291,7 @@ func (d *Disk) Publish(m domain.File, source string) error {
 		if err = os.Rename(absolute, dest); err != nil {
 			return 0, err
 		}
+		moved = true
 		return info.Size(), nil
 	})
 }

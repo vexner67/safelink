@@ -90,7 +90,7 @@ type Created struct {
 
 func discard(f *os.File) { f.Close(); os.Remove(f.Name()) }
 
-// StagedPublisher explicitly transfers ownership of a completed ciphertext file.
+// StagedPublisher takes ownership of a valid completed ciphertext file, including on failure.
 // Other repositories continue to support the generic Reader-based domain port.
 type StagedPublisher interface {
 	Publish(domain.File, string) error
@@ -162,7 +162,14 @@ func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 	if err != nil {
 		return result, err
 	}
-	defer discard(encrypted)
+	transferred := false
+	defer func() {
+		if transferred {
+			encrypted.Close()
+		} else {
+			discard(encrypted)
+		}
+	}()
 	if err = s.vault.Encrypt(encrypted, source, key, id); err != nil {
 		return result, err
 	}
@@ -177,6 +184,7 @@ func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 	now := s.now().UTC()
 	m := domain.File{ID: id, Name: in.Name, Size: counted.n, CreatedAt: now, ExpiresAt: now.Add(in.TTL), ScanStatus: status, Envelope: envelope, DeleteHash: hash[:]}
 	if publisher, ok := s.repo.(StagedPublisher); ok {
+		transferred = true
 		err = publisher.Publish(m, encrypted.Name())
 	} else {
 		if _, err = encrypted.Seek(0, 0); err == nil {

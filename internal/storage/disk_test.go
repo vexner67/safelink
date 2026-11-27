@@ -220,3 +220,25 @@ func TestLowerFileLimitFailsWithoutDroppingData(t *testing.T) {
 		t.Fatal("data lost")
 	}
 }
+
+func TestFailedPublishConsumesOwnedSource(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	d, err := New(root, 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	f, err := d.Temp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	f.Write([]byte("too large"))
+	if err = d.Publish(domain.File{ID: cryptobox.ID()}, f.Name()); !errors.Is(err, domain.ErrQuota) {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(f.Name()); !os.IsNotExist(err) {
+		t.Fatal("owned ciphertext leaked", err)
+	}
+}
