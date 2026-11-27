@@ -6,16 +6,17 @@ import (
 	"fmt"
 	"github.com/vexner67/safelink/internal/app"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 )
 
 type Config struct {
-	Addr, PublicURL, DataDir, Scanner string
-	MasterKey                         []byte
-	Quota                             int64
-	MaxFiles                          int
-	App                               app.Config
+	Addr, PublicURL, DataDir, Scanner, ClamdSocket string
+	MasterKey                                      []byte
+	Quota                                          int64
+	MaxFiles                                       int
+	App                                            app.Config
 }
 
 func Load() (Config, error) {
@@ -24,7 +25,11 @@ func Load() (Config, error) {
 	c.PublicURL = value("SAFELINK_PUBLIC_URL", "http://localhost:8080")
 	c.DataDir = value("SAFELINK_DATA_DIR", "data")
 	c.Scanner = os.Getenv("SAFELINK_CLAMSCAN")
-	c.App.ScannerEnabled = c.Scanner != ""
+	c.ClamdSocket = os.Getenv("SAFELINK_CLAMD_SOCKET")
+	if c.ClamdSocket != "" && (!filepath.IsAbs(c.ClamdSocket) || c.Scanner != "") {
+		return c, errors.New("use an absolute CLAMD_SOCKET or CLAMSCAN, not both")
+	}
+	c.App.ScannerEnabled = c.Scanner != "" || c.ClamdSocket != ""
 	key := os.Getenv("SAFELINK_MASTER_KEY")
 	var err error
 	c.MasterKey, err = base64.StdEncoding.DecodeString(key)

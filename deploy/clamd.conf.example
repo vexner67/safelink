@@ -1,0 +1,15 @@
+# Run as the dedicated scanner user. Keep socket/scratch parents private (0700).
+Foreground yes
+LocalSocket /run/safelink-clamd/clamd.sock
+LocalSocketMode 600
+FixStaleSocket yes
+DatabaseDirectory /var/lib/clamav
+TemporaryDirectory /run/safelink-clamd/scratch
+MaxThreads 4
+MaxQueue 8
+StreamMaxLength 100M
+MaxFileSize 100M
+MaxScanSize 100M
+MaxScanTime 30000
+AlertEncrypted yes
+AlertExceedsMax yes

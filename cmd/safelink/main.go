@@ -48,7 +48,9 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	var scan app.Scanner = scanner.Disabled{}
-	if c.Scanner != "" {
+	if c.ClamdSocket != "" {
+		scan = scanner.Clamd{Socket: c.ClamdSocket, Timeout: 30 * time.Second, MaxBytes: c.App.MaxSize}
+	} else if c.Scanner != "" {
 		scan = scanner.ClamAV{Binary: c.Scanner, Timeout: 30 * time.Second, MaxBytes: c.App.MaxSize}
 	} else {
 		log.Warn("antivirus scanning disabled; files will be marked not_scanned")
