@@ -14,9 +14,12 @@ trap 'cleanup; exit 0' INT TERM
 
 # Use FreshClam's signature verification, incremental downloads and retry/cooldown policy.
 # If update fails, clamd and avcheck still refuse stale or absent databases.
-if ! freshclam --config-file=/etc/clamav/freshclam.conf; then
+freshclam --config-file=/etc/clamav/freshclam.conf &
+updater_pid=$!
+if ! wait "$updater_pid"; then
     printf '%s\n' 'initial signature update failed; readiness will enforce freshness' >&2
 fi
+updater_pid=
 freshclam --config-file=/etc/clamav/freshclam.conf --daemon --foreground &
 updater_pid=$!
 clamd --config-file=/etc/clamav/clamd.conf --foreground &

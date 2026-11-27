@@ -23,6 +23,30 @@ paths:
                 properties:
                   status: {type: string, enum: [ok]}
         default: {$ref: '#/components/responses/Error'}
+  /readyz:
+    get:
+      summary: Verify antivirus connection and loaded signature age
+      responses:
+        '200':
+          description: Ready; antivirus is ready or explicitly disabled in development
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, antivirus]
+                properties:
+                  status: {type: string, enum: [ok]}
+                  antivirus: {type: string, enum: [ready, disabled]}
+        '503':
+          description: Scanner unavailable, invalid response or loaded signatures outside freshness policy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, enum: [unavailable]}
+                  antivirus: {type: string, enum: [unavailable]}
+        default: {$ref: '#/components/responses/Error'}
   /api/v1/config:
     get:
       summary: Discover configured limits
@@ -33,13 +57,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [max_file_size, default_ttl_seconds, max_ttl_seconds, min_password_bytes, encryption, antivirus_enabled]
+                required: [max_file_size, default_ttl_seconds, max_ttl_seconds, min_password_bytes, encryption, antivirus_enabled, antivirus_ready]
                 properties:
                   max_file_size: {type: integer, format: int64}
                   default_ttl_seconds: {type: integer}
                   max_ttl_seconds: {type: integer}
                   min_password_bytes: {type: integer}
                   antivirus_enabled: {type: boolean, description: Whether upload scanning is configured; actual scan result is per file.}
+                  antivirus_ready: {type: boolean, description: Whether the configured scanner and loaded signature age currently pass readiness checks.}
                   encryption: {type: string, enum: [server_side_aes_256_gcm]}
         default: {$ref: '#/components/responses/Error'}
   /api/v1/files:

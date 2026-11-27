@@ -29,4 +29,12 @@ The encrypted framing format, PBKDF2 cost and full authentication before downloa
 
 Persistent clamd is optional, local Unix-socket-only and trusted. Its effective configuration must enable encrypted-content and scan-limit alerts; the client cannot prove those settings remotely. See deploy/clamd.conf.example. A socket/deadline/protocol/infection failure rejects publication. No TCP plaintext scanning endpoint is provided.
 
+## Managed antivirus deployment
+
+Normal startup requires an antivirus configuration; `SAFELINK_ALLOW_UNSCANNED=true` is an explicit development-only escape hatch. Compose never enables it. The official ClamAV Debian image is digest-pinned, includes signed seed databases, and FreshClam verifies/downloads incremental official updates into a persistent private volume. Engine-image updates remain an operator responsibility.
+
+Only the shared private Unix socket reaches the backend; no host antivirus port is published. Clamd and FreshClam are non-root, capability-free, share a 4 GiB memory limit and use bounded noexec scratch/tmp mounts. OfficialDatabaseOnly, AlertEncrypted and AlertExceedsMax are enabled. Readiness and per-upload checks require a parseable loaded official database version/date with age no more than 72 hours; future dates beyond 24 hours fail closed. Background self-check/reload and hourly FreshClam checks keep the engine current when upstream/network availability permits. Failed updates never silently disable scanning.
+
+On scanner outage/stale data, readiness returns 503 and uploads are rejected before body processing. Already stored files remain available with their original scan status. `clean` records the scan result at upload time, not a permanent guarantee or a retroactive rescan against every future signature.
+
 
