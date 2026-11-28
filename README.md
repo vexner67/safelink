@@ -1,5 +1,7 @@
 # SafeLink
 
+A self-contained Go file-sharing service with an embedded plain HTML and JavaScript interface, expiring links and optional password protection. Open `/` to upload and `/f/{id}` to receive a file. The interface uses native HTML controls and browser defaults without CSS, fonts, images or animations.
+
 ## Run
 
 Managed deployment requires Docker Compose. Native builds require Go 1.27.4+ on Linux/macOS and a private local filesystem; there are no external Go module dependencies.
@@ -10,7 +12,7 @@ export SAFELINK_MASTER_KEY="$(openssl rand -base64 32)"
 docker compose up --build --wait
 ```
 
-Default: `http://localhost:8080`. Compose starts the backend and a private ClamAV/FreshClam sidecar, storing data and signatures in separate volumes. Antivirus readiness is required before the backend starts. For a native Go process configure `SAFELINK_CLAMD_SOCKET`; only isolated development may explicitly set `SAFELINK_ALLOW_UNSCANNED=true`. `data/` is created privately for native runs. Never regenerate the key for an existing volume: startup checks the fingerprint and fails if the key differs. Password-protected blobs are wrapped by the password-derived key; public blobs and all access tokens depend on the master key. Losing that key prevents normal service operation. Keep it separate from data backups.
+Default: `http://localhost:8080`. Compose starts the backend and a private ClamAV/FreshClam sidecar, storing data and signatures in separate volumes. The backend can serve existing files during an antivirus outage. Uploads and the readiness endpoint require a ready scanner. For a native Go process configure `SAFELINK_CLAMD_SOCKET`; only isolated development may explicitly set `SAFELINK_ALLOW_UNSCANNED=true`. `data/` is created privately for native runs. Never regenerate the key for an existing volume: startup checks the fingerprint and fails if the key differs. Password-protected blobs are wrapped by the password-derived key; public blobs and all access tokens depend on the master key. Losing that key prevents normal service operation. Keep it separate from data backups.
 
 ```sh
 curl --fail http://localhost:8080/healthz
@@ -23,6 +25,8 @@ curl --fail -X POST http://localhost:8080/api/v1/files \
 ```
 
 The response includes `file.id`, `share_url` and `delete_token`. Save the deletion token: it is returned only once. Anyone possessing the public link can read the original name, size, expiry, scan status and protection flag.
+
+Protected upload: add percent-encoded `X-File-Password`, 1–32 Unicode characters after decoding (`encodeURIComponent` in a browser). Supply sensitive headers through your client or a private curl config, rather than placing passwords in shell history. Passwords and bearer tokens never belong in URLs.
 
 ```sh
 # Unprotected download:
@@ -48,6 +52,8 @@ Full machine-readable contract: [docs/openapi.yaml](docs/openapi.yaml). Upload i
 | POST | `/api/v1/files/{id}/unlock` | JSON password, 5-minute bearer download token |
 | GET | `/api/v1/files/{id}/download` | Verified download; bearer required when protected |
 | DELETE | `/api/v1/files/{id}` | Revoke with bearer deletion secret |
+
+No cookies, URL tokens, query parameters, cross-origin CORS, public list, range downloads, resumable uploads or HEAD downloads. The embedded frontend fetches a protected download with Authorization and saves the resulting response. Access tokens are reusable until expiry and cannot outlive a file. Deletion blocks new downloads and invalidates existing tokens for future requests; a transfer already in progress can finish.
 
 ## Configuration
 
@@ -75,11 +81,15 @@ Server-side AES-256-GCM encryption, per-file random keys, authenticated frames w
 
 ClamAV scans quarantine plaintext before publication. Compose provides the official pinned multi-arch ClamAV Debian image, genuine signed seed databases, FreshClam incremental updates/checks 24 times per day and private Unix-socket transport. Both processes run as UID/GID 65532 with a read-only root filesystem and no capabilities. Engine memory is limited to 4 GiB, backend to 256 MiB; Docker needs additional host/VM headroom. There is no published antivirus port.
 
+In managed clamd mode, the backend probes the loaded database version/date before accepting an upload and before scanning; a missing, malformed, more-than-seven-day-old or implausibly future database fails closed. `/readyz` reports readiness and `/api/v1/config` includes `antivirus_ready`. The UI disables upload when configured scanning is not ready. `clean` is set only after a successful actual scan. In explicit development-only unscanned mode files stay `not_scanned`.
+
 Encrypted archives and scan-limit overflows are rejected. Unsupported contents still cannot be guaranteed clean; signature scanning never proves a file harmless. Existing files retain their original scan status and are not retroactively relabeled. Legacy clamscan mode still rejects any stderr diagnostic; its signature policy is operator-managed. See [antivirus operations](docs/ANTIVIRUS.md).
 
 Only one process may own a volume (advisory flock). The disk adapter publishes metadata+blob atomically, syncs before success, and recovers pending uploads/tombstones on restart. No NFS/shared mounts or horizontal replicas. A filesystem error can leave an operation outcome uncertain; reconcile the volume before restarting after disk failure. Metadata corruption makes startup fail rather than silently discard user data.
 
 Temporary plaintext uses 0600, storage directories 0700. Plan free disk for ciphertext quota **plus at least `concurrency × (3 × max_file_size + encryption overhead)`**, runtime/container overhead and recovery margin. Deleted temporary files are not securely erased. Use encrypted storage, restricted backups, no core dumps, swap policy and a dedicated service account. If a volume is full, the filesystem can reject operations before the logical quota.
+
+TLS terminates at a reverse proxy. Configure request/body/time/concurrency limits there, disable access-log headers and bearer/query logging, and redact share IDs if paths are logged. Backend logs omit filenames, passwords, IDs, bearer tokens and raw internal errors. Forward only this origin; frontend and API must share it. Configure abuse reporting, takedown and retention policy before public deployment. Anonymous upload is susceptible to distributed abuse and needs external controls.
 
 ## Container
 
@@ -89,7 +99,7 @@ docker compose up --build
 
 Export the persistent master key first. Compose binds to loopback; put a TLS proxy in front for public access and set `SAFELINK_PUBLIC_URL`. `SAFELINK_PORT` changes the loopback port (8080 by default). Initial startup verifies/downloads official signatures and loads the engine, so wait for health checks. Persistent `antivirus-database` and `antivirus-socket` volumes are separate from `safelink-data`. Do not delete volumes during routine updates. `docker compose down` preserves volumes; `down -v` destroys them and is not an update procedure.
 
-The backend runtime image remains small; the separate antivirus image contains the official engine and databases. The old Dockerfile `scanner` target remains a legacy/manual alternative. For the normal stack use Compose. Its supervisor restarts both ClamAV/FreshClam components if either exits, and graceful stop waits for children. Automatic database updates do not replace the need to update the pinned engine image for security releases.
+The backend runtime image remains small; the separate antivirus image contains the official engine and databases. The old Dockerfile `scanner` target remains a legacy/manual alternative. For the normal stack use Compose. If clamd exits, the supervisor retries after a minute while FreshClam keeps updating. If FreshClam exits, the container restarts. Graceful stop waits for both processes. Automatic database updates do not replace the need to update the pinned engine image for security releases.
 
 ## Verify and commit
 
@@ -97,6 +107,10 @@ The backend runtime image remains small; the separate antivirus image contains t
 make check
 make build
 ```
+
+The Go runtime needs no Node.js or frontend build step. `internal/web/assets/index.html` and `main.js` are embedded with `go:embed`. Passwords and capabilities remain in transient page memory; sender deletion is available until the uploader page is refreshed.
+
+For frontend development checks (Node.js 22+):
 
 ```sh
 npm ci
@@ -106,6 +120,10 @@ npm test
 make build
 npm run test:e2e
 ```
+
+Browser tests start their own temporary server and storage, then remove them. They verify protected and public transfer, byte-exact downloads, sender deletion, scanner recovery and accessibility. Downloads use a temporary browser Blob; configure the upload limit for browser memory budgets.
+
+CI runs formatting, vet, race-enabled Go tests, browser tests with axe accessibility checks, build, npm audit and govulncheck. Atomic commits group one finished behavior with its tests; Conventional Commits describe why that group exists. All project commits are authored by vexner67, without coauthor trailers. The frontend is included in the Go binary. No public deployment is included.
 
 ## Performance and persistent scanning
 
@@ -117,4 +135,8 @@ Compose already runs a persistent trusted clamd. For a custom external scanner, 
 
 The daemon owns the scan policy: **AlertEncrypted yes** and **AlertExceedsMax yes** are required to preserve rejection of encrypted/unscannable content. Align StreamMaxLength, MaxFileSize and MaxScanSize with the application's upload limit. Keep signatures current and allow enough engine memory/scratch for concurrent scans. The client cannot infer the daemon's effective configuration; the daemon and its configuration are part of the trusted deployment. Missing socket, timeout, malformed response, stream-limit error or infection prevents publication. Clamscan remains supported as fallback but still loads its engine per process.
 
+On secure browsers supporting `showSaveFilePicker`, downloads stream with backpressure into a user-selected file and close it only after the expected byte count is verified. Cancellation, truncation and access failures abort the writable file. Other browsers retain the portable Blob fallback and its device-memory considerations. Server-side full-file authentication before headers is unchanged.
 
+## Plain browser frontend
+
+The frontend is buildless HTML and vanilla JavaScript, with native browser controls and no CSS, fonts, images or animations. It supports upload, expiry, optional passwords, copying share links, sender deletion and recipient download. Downloads are buffered in browser memory and checked against the declared file size. Backend and frontend are deployed together with the Go binary or existing Docker Compose setup.

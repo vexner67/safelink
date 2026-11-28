@@ -14,3 +14,22 @@ jobs:
       - run: make check
       - run: make build
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run format:check
+      - run: npm test
+      - run: npm audit
+      - run: make build
+      - run: npm run test:e2e
