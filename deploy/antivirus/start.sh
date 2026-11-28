@@ -22,13 +22,24 @@ fi
 updater_pid=
 freshclam --config-file=/etc/clamav/freshclam.conf --daemon --foreground &
 updater_pid=$!
-clamd --config-file=/etc/clamav/clamd.conf --foreground &
-scanner_pid=$!
+while kill -0 "$updater_pid" 2>/dev/null; do
+    clamd --config-file=/etc/clamav/clamd.conf --foreground &
+    scanner_pid=$!
 
-while kill -0 "$updater_pid" 2>/dev/null && kill -0 "$scanner_pid" 2>/dev/null; do
-    sleep 2 &
+    while kill -0 "$updater_pid" 2>/dev/null && kill -0 "$scanner_pid" 2>/dev/null; do
+        sleep 2 &
+        wait "$!" || true
+    done
+
+    if ! kill -0 "$updater_pid" 2>/dev/null; then
+        break
+    fi
+    wait "$scanner_pid" 2>/dev/null || true
+    scanner_pid=
+    printf '%s\n' 'clamd exited; FreshClam remains active, retrying clamd in 60 seconds' >&2
+    sleep 60 &
     wait "$!" || true
 done
-printf '%s\n' 'antivirus process exited; restarting both components' >&2
+printf '%s\n' 'FreshClam exited; restarting antivirus container' >&2
 cleanup
 exit 1

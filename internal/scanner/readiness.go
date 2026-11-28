@@ -13,6 +13,9 @@ import (
 	"github.com/vexner67/safelink/internal/domain"
 )
 
+// DefaultMaxDatabaseAge bounds the signature age accepted by SafeLink.
+const DefaultMaxDatabaseAge = 7 * 24 * time.Hour
+
 type Status struct {
 	Engine            string    `json:"engine"`
 	DatabaseVersion   int64     `json:"database_version"`

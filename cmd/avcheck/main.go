@@ -12,7 +12,7 @@ import (
 
 func main() {
 	socket := flag.String("socket", "/run/safelink-clamd/clamd.sock", "private clamd socket")
-	age := flag.Duration("max-age", 72*time.Hour, "maximum signature age")
+	age := flag.Duration("max-age", scanner.DefaultMaxDatabaseAge, "maximum signature age")
 	flag.Parse()
 	client := scanner.Clamd{Socket: *socket, MaxDatabaseAge: *age}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

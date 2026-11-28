@@ -23,8 +23,18 @@ func TestVersionParsing(t *testing.T) {
 	}
 }
 func TestDatabaseFreshness(t *testing.T) {
-	for _, age := range []time.Duration{time.Hour, 96 * time.Hour, -48 * time.Hour} {
-		t.Run(age.String(), func(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		age   time.Duration
+		ready bool
+	}{
+		{name: "recent", age: time.Hour, ready: true},
+		{name: "release gap", age: 96 * time.Hour, ready: true},
+		{name: "near limit", age: 7*24*time.Hour - time.Minute, ready: true},
+		{name: "stale", age: 7*24*time.Hour + time.Minute},
+		{name: "future", age: -48 * time.Hour},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			dir, err := os.MkdirTemp("/tmp", "sl-ready-")
 			if err != nil {
 				t.Fatal(err)
@@ -52,17 +62,17 @@ func TestDatabaseFreshness(t *testing.T) {
 				if string(command) != "zVERSION\x00" {
 					t.Error("unexpected command")
 				}
-				date := time.Now().UTC().Add(-age).Format("Mon Jan _2 15:04:05 2006")
+				date := time.Now().UTC().Add(-test.age).Format("Mon Jan _2 15:04:05 2006")
 				c.Write([]byte("ClamAV 1.5.5/28194/" + date + "\x00"))
 			}()
-			client := Clamd{Socket: socket, MaxDatabaseAge: 72 * time.Hour}
+			client := Clamd{Socket: socket, MaxDatabaseAge: DefaultMaxDatabaseAge}
 			err = client.Ready(context.Background())
-			if age == time.Hour {
+			if test.ready {
 				if err != nil {
 					t.Fatal(err)
 				}
 			} else if !errors.Is(err, domain.ErrScan) {
-				t.Fatal("age accepted", age, err)
+				t.Fatal("expected scan error for signature age", test.age, err)
 			}
 			<-done
 		})

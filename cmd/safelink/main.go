@@ -49,7 +49,7 @@ func run(log *slog.Logger) error {
 	}
 	var scan app.Scanner = scanner.Disabled{}
 	if c.ClamdSocket != "" {
-		scan = scanner.Clamd{Socket: c.ClamdSocket, Timeout: 30 * time.Second, MaxBytes: c.App.MaxSize, MaxDatabaseAge: 72 * time.Hour}
+		scan = scanner.Clamd{Socket: c.ClamdSocket, Timeout: 30 * time.Second, MaxBytes: c.App.MaxSize, MaxDatabaseAge: scanner.DefaultMaxDatabaseAge}
 	} else if c.Scanner != "" {
 		scan = scanner.ClamAV{Binary: c.Scanner, Timeout: 30 * time.Second, MaxBytes: c.App.MaxSize}
 	} else {

@@ -5,7 +5,7 @@ LocalSocketMode 600
 FixStaleSocket yes
 DatabaseDirectory /var/lib/clamav
 OfficialDatabaseOnly yes
-FailIfCvdOlderThan 3
+FailIfCvdOlderThan 7
 SelfCheck 30
 TemporaryDirectory /run/safelink-clamd/scratch
 MaxThreads 4
