@@ -2,7 +2,6 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -113,12 +112,6 @@ func (h *Handler) failure(w http.ResponseWriter, err error) {
 		status = 503
 		code = "busy"
 		w.Header().Set("Retry-After", "5")
-	case errors.Is(err, domain.ErrInfected):
-		status = 422
-		code = "unsafe_file"
-	case errors.Is(err, domain.ErrScan):
-		status = 503
-		code = "scanner_unavailable"
 	default:
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
@@ -139,19 +132,19 @@ type fileInfo struct {
 	CreatedAt         time.Time `json:"created_at"`
 	ExpiresAt         time.Time `json:"expires_at"`
 	PasswordProtected bool      `json:"password_protected"`
-	ScanStatus        string    `json:"scan_status"`
 	Encryption        string    `json:"encryption"`
 }
 
 func info(m domain.File) fileInfo {
-	return fileInfo{ID: m.ID, Name: m.Name, Size: m.Size, CreatedAt: m.CreatedAt, ExpiresAt: m.ExpiresAt, PasswordProtected: m.Protected(), ScanStatus: m.ScanStatus, Encryption: "server_side_aes_256_gcm"}
+	encryption := "server_side_aes_256_gcm"
+	if m.ClientEncrypted {
+		encryption = app.ClientEncryption
+	}
+	return fileInfo{ID: m.ID, Name: m.Name, Size: m.Size, CreatedAt: m.CreatedAt, ExpiresAt: m.ExpiresAt, PasswordProtected: m.Protected(), Encryption: encryption}
 }
 func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
 	c := h.s.Limits()
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
-	ready := c.ScannerEnabled && h.s.Ready(ctx) == nil
-	respond(w, 200, map[string]any{"antivirus_enabled": c.ScannerEnabled, "antivirus_ready": ready, "max_file_size": c.MaxSize, "default_ttl_seconds": int64(c.DefaultTTL.Seconds()), "max_ttl_seconds": int64(c.MaxTTL.Seconds()), "min_password_characters": 1, "max_password_characters": 32, "encryption": "server_side_aes_256_gcm"})
+	respond(w, 200, map[string]any{"max_file_size": c.MaxSize, "max_ciphertext_size": c.MaxSize + app.CiphertextOverhead, "default_ttl_seconds": int64(c.DefaultTTL.Seconds()), "max_ttl_seconds": int64(c.MaxTTL.Seconds()), "max_password_characters": 32, "encryption": app.ClientEncryption})
 }
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	if !h.rate.allow("upload/"+clientIP(r.RemoteAddr), 10) {
@@ -163,13 +156,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		respond(w, 415, map[string]string{"error": "expected_octet_stream"})
 		return
 	}
-	name, err := url.PathUnescape(r.Header.Get("X-File-Name"))
-	if err != nil {
-		h.failure(w, domain.ErrInvalid)
-		return
-	}
-	password, err := url.PathUnescape(r.Header.Get("X-File-Password"))
-	if err != nil {
+	if r.Header.Get("X-Safelink-Encryption") != app.ClientEncryption || r.Header.Get("X-File-Name") != "" || r.Header.Get("X-File-Password") != "" {
 		h.failure(w, domain.ErrInvalid)
 		return
 	}
@@ -182,12 +169,12 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		}
 		ttl = time.Duration(seconds) * time.Second
 	}
-	if r.ContentLength > h.s.Limits().MaxSize {
+	if r.ContentLength > h.s.Limits().MaxSize+app.CiphertextOverhead {
 		h.failure(w, domain.ErrTooLarge)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, h.s.Limits().MaxSize)
-	created, err := h.s.Upload(r.Context(), app.Upload{Name: name, Password: password, TTL: ttl, Body: r.Body})
+	r.Body = http.MaxBytesReader(w, r.Body, h.s.Limits().MaxSize+app.CiphertextOverhead)
+	created, err := h.s.Upload(r.Context(), app.Upload{TTL: ttl, Body: r.Body})
 	if err != nil {
 		h.failure(w, err)
 		return
@@ -259,7 +246,11 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 	}
 	defer d.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": d.File.Name}))
+	name := d.File.Name
+	if d.File.ClientEncrypted {
+		name = "encrypted.safelink"
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	w.Header().Set("Content-Length", strconv.FormatInt(d.File.Size, 10))
 	if _, err = io.Copy(w, d.Body); err != nil {
 		h.log.Debug("download interrupted")
@@ -274,15 +265,5 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ready(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
-	if err := h.s.Ready(ctx); err != nil {
-		respond(w, 503, map[string]string{"status": "unavailable", "antivirus": "unavailable"})
-		return
-	}
-	state := "disabled"
-	if h.s.Limits().ScannerEnabled {
-		state = "ready"
-	}
-	respond(w, 200, map[string]string{"status": "ok", "antivirus": state})
+	respond(w, 200, map[string]string{"status": "ok"})
 }

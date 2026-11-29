@@ -6,17 +6,16 @@ import (
 	"fmt"
 	"github.com/vexner67/safelink/internal/app"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 )
 
 type Config struct {
-	Addr, PublicURL, DataDir, Scanner, ClamdSocket string
-	MasterKey                                      []byte
-	Quota                                          int64
-	MaxFiles                                       int
-	App                                            app.Config
+	Addr, PublicURL, DataDir string
+	MasterKey                []byte
+	Quota                    int64
+	MaxFiles                 int
+	App                      app.Config
 }
 
 func Load() (Config, error) {
@@ -24,23 +23,13 @@ func Load() (Config, error) {
 	c.Addr = value("SAFELINK_ADDR", "127.0.0.1:8080")
 	c.PublicURL = value("SAFELINK_PUBLIC_URL", "http://localhost:8080")
 	c.DataDir = value("SAFELINK_DATA_DIR", "data")
-	c.Scanner = os.Getenv("SAFELINK_CLAMSCAN")
-	c.ClamdSocket = os.Getenv("SAFELINK_CLAMD_SOCKET")
-	if c.ClamdSocket != "" && (!filepath.IsAbs(c.ClamdSocket) || c.Scanner != "") {
-		return c, errors.New("use an absolute CLAMD_SOCKET or CLAMSCAN, not both")
-	}
-	c.App.ScannerEnabled = c.Scanner != "" || c.ClamdSocket != ""
-	allowUnscanned, err := strconv.ParseBool(value("SAFELINK_ALLOW_UNSCANNED", "false"))
-	if err != nil {
-		return c, errors.New("invalid ALLOW_UNSCANNED boolean")
-	}
-	if !c.App.ScannerEnabled && !allowUnscanned {
-		return c, errors.New("configure antivirus; ALLOW_UNSCANNED=true is only for explicit development use")
-	}
 	key := os.Getenv("SAFELINK_MASTER_KEY")
-	c.MasterKey, err = base64.StdEncoding.DecodeString(key)
-	if err != nil || len(c.MasterKey) != 32 {
-		return c, errors.New("SAFELINK_MASTER_KEY must be a base64-encoded 32-byte secret")
+	var err error
+	if key != "" {
+		c.MasterKey, err = base64.StdEncoding.DecodeString(key)
+		if err != nil || len(c.MasterKey) != 32 {
+			return c, errors.New("SAFELINK_MASTER_KEY must be a base64-encoded 32-byte legacy secret")
+		}
 	}
 	settings := []struct {
 		name               string

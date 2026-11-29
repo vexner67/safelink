@@ -1,40 +1,35 @@
 # Security
 
-Do not post passwords, keys, deletion tokens, access tokens or exploitable live share links in public issues. Report vulnerabilities privately to the repository owner through an available private channel.
+Do not post keys, full share links, passwords, deletion tokens or exploitable details in public issues.
 
-## Trust boundaries
+## New end-to-end encrypted files
 
-All file types are opaque downloads. Filename controls reject path separators, control/format characters, invalid UTF-8 and oversized names. The application performs no MIME preview, archive expansion or content execution. The optional ClamAV engine may inspect and unpack supported containers inside private scratch space under configured scan limits. Antivirus is optional and fail-closed when enabled. A successful scan means the scanner returned no detection under its current signatures and configuration, not a proof of safety.
+The official browser client encrypts file contents, original filename and original size with a fresh random 256-bit AES-GCM key and 96-bit nonce. It authenticates the complete encrypted payload before making plaintext available for saving. Encryption keys are placed only in URL fragments, never API paths, query parameters, headers or request bodies. Optional passwords encrypt the file key locally using PBKDF2-HMAC-SHA256 (600000 iterations, random 16-byte salt) and AES-GCM with a separate nonce and domain-separated additional authenticated data.
 
-All uploads are encrypted at rest. Passwords derive wrapping keys; plaintext passwords and password-derived keys are never persisted. Public-file keys are wrapped with the master key; download tokens contain a file key encrypted with the master key, bound to a file ID and expiration. Links and deletion secrets contain 192 random bits. Metadata is not encrypted. Disk access permits offline password attacks on protected files; use high-entropy passwords and deliver them separately from links.
+The server stores and returns opaque ciphertext. It cannot validate that a malicious uploader actually encrypted a container, determine its true contents, inspect malware or authenticate its sender. Version markers and ciphertext limits are structural safeguards, not proof of encryption or harmless content. No file type is executed, unpacked, previewed or served inline. Recipients must trust the sender and use their device's protections.
 
-Frame encryption uses Go's standard-library AES-GCM with automatically generated random nonces. Frame AAD binds version, file ID, index and length. An authenticated zero-length terminator and exact EOF reject truncation/trailing data. Per-file keys prevent cross-file frame reuse. The custom framing protocol has tests but has **not received an independent cryptographic audit**; obtain one before using it for high-value sensitive data.
+The server retains ciphertext length, opaque random ID, creation/expiry times and a hash of a separate deletion capability. IP addresses, timing and browser access remain visible to infrastructure. Client-side encryption does not hide traffic patterns or provide sender authentication.
 
-## Production checklist
+## Browser trust and secrets
 
-- Deploy behind TLS; never expose a plaintext public listener. HTTP PUBLIC_URL is accepted only for loopback names, but binding and TLS routing remain operator responsibilities.
-- Run a patched Go toolchain and container base; run govulncheck in CI. Pin verified image digests in your deployment after image validation.
-- Use a private local encrypted volume, a dedicated unprivileged account, external secret storage and matching encrypted backups of the volume and key.
-- Keep the data volume out of any web server document root. Do not share it with other users/processes. The adapter targets Linux/macOS local filesystems with flock and atomic rename.
-- Provide disk monitoring, quota headroom, abuse response, edge rate limits, request size/time limits and log redaction.
-- Keep ClamAV database current and configure its scanning limits. Protect against archives/encrypted payloads according to your content policy.
-- Enable a restrictive outbound network policy; the runtime does not need outbound access. Provision scanner updates through your operator workflow.
-- Test backup restore, key matching, cleanup and revocation. Application TTL deletion is not forensic secure erasure and does not purge independent backups.
+Browser code and the recipient's device must be trusted. A compromised origin can deliver modified JavaScript that steals a key or plaintext, even if the normal application never sends them. XSS, malicious extensions, clipboard/history access and compromised endpoints are outside the confidentiality guarantee. E2EE protects stored file contents from a storage-only compromise; it does not make a compromised web application safe. HTTPS remains mandatory publicly.
 
-## Limits
+Full links contain access secrets. Browser history, clipboard and anyone receiving a full link may hold those secrets. Share passwords separately. Weak passwords permit offline guessing against the wrapped key without server rate limits. Lost keys/passwords cannot be recovered. No keys, passwords or plaintext are deliberately written to localStorage/sessionStorage, logs or server storage. JavaScript cannot guarantee erasure of every runtime/browser copy.
 
-## Optimization invariants
+Native Web Crypto supplies AES-GCM and PBKDF2; no custom cipher implementation or runtime third-party cryptography script is used. The application container format and key-delivery scheme have tests but no independent cryptographic audit. Files are buffered in browser memory, sometimes in multiple copies; set conservative limits for supported devices.
 
-The encrypted framing format, PBKDF2 cost and full authentication before download response bytes are unchanged. Crypto buffers are per operation and plaintext buffers are cleared, without global sensitive-data pools. Only an explicitly file-free scanner adapter may skip plaintext quarantine; the disabled scanner is the sole such adapter. Disk publication reserves quota/count/ID before staging adoption or reader copying, transfers ownership of a private completed ciphertext file and atomically publishes its metadata bundle. Cached metadata is privately copied on return and rebuilt from durable records at startup.
+## Server and storage boundaries
 
-Persistent clamd is optional, local Unix-socket-only and trusted. Its effective configuration must enable encrypted-content and scan-limit alerts; the client cannot prove those settings remotely. See deploy/clamd.conf.example. A socket/deadline/protocol/infection failure rejects publication. No TCP plaintext scanning endpoint is provided.
+The OS, service process and disk repository enforce availability, deletion and retention. The private data directory uses 0700 and files use 0600; a single-process lock prevents competing owners. Staging and atomic publication/tombstone deletion preserve crash recovery. Size, file count, ciphertext quota, TTL, concurrency, request timeouts, origin checks and bounded rate limits remain enforced. Deletion secrets are compared via SHA-256 and constant-time comparison.
 
-## Managed antivirus deployment
+The document uses a restrictive same-origin CSP without inline/eval scripts or third-party resources; the API has a separate sandbox policy. Filenames are decoded only after authentication, validated and inserted via textContent. Downloaded originals use a Blob attachment. Ciphertext responses use application/octet-stream, attachment and nosniff. Referrer-Policy is no-referrer; service logs omit secrets and filenames.
 
-Normal startup requires an antivirus configuration; `SAFELINK_ALLOW_UNSCANNED=true` is an explicit development-only escape hatch. Compose never enables it. The official ClamAV Debian image is digest-pinned, includes signed seed databases, and FreshClam verifies/downloads incremental official updates into a persistent private volume. Engine-image updates remain an operator responsibility.
+Already downloaded data cannot be recalled. An in-progress transfer may finish after deletion. Browser-cached plaintext is rechecked against file availability before a new save, but recipients can retain their own copies. Retention/deletion cannot prevent redistribution.
 
-Only the shared private Unix socket reaches the backend; no host antivirus port is published. Clamd and FreshClam are non-root, capability-free, share a 4 GiB memory limit and use bounded noexec scratch/tmp mounts. OfficialDatabaseOnly, AlertEncrypted and AlertExceedsMax are enabled. Readiness and per-upload checks require a parseable loaded official database version/date with age no more than seven days; future dates beyond 24 hours fail closed. Background self-check/reload and hourly FreshClam checks keep the engine current when upstream/network availability permits. Failed updates never silently disable scanning.
+## Compatibility with older data
 
-On scanner outage/stale data, readiness returns 503 and uploads are rejected before body processing. Already stored files remain available with their original scan status. `clean` records the scan result at upload time, not a permanent guarantee or a retroactive rescan against every future signature.
+Previously uploaded server-encrypted files keep their original format and access rules. They are explicitly identified in the UI and are not described as E2EE. Their server-held master key remains necessary, and startup checks its fingerprint against the existing volume. Losing that key may make old files unreadable. The old authenticated frame format, full verification before download, password envelopes and short-lived grants remain for reads only. New HTTP uploads cannot use that format.
 
+## Operations
 
+Use TLS termination, body/time/concurrency limits, private volumes, backups, abuse handling and a restrictive network configuration. Never log full share URLs or authorization headers. No antivirus service, database updater or bypass flag is part of this application. Keep runtime images, Go and browsers updated. No independent penetration test or security certification has been performed.

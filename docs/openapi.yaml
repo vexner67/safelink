@@ -1,139 +1,123 @@
-openapi: 3.0.3
+openapi: 3.1.0
 info:
-  title: SafeLink API
-  version: 1.0.0
-  description: |
-    Same-origin anonymous file sharing with server-side AES-256-GCM encryption.
-    Not E2EE. An embedded frontend is served at / and /f/{id}. No query parameters are accepted by the API.
-    Protected-file metadata is public to anyone possessing its ID.
-servers:
-  - url: http://localhost:8080
+  title: safelink
+  version: 2.0.0
+  description: Browser-encrypted file sharing. Keys and new-file passwords never enter this API.
 paths:
   /healthz:
     get:
-      summary: Process liveness, not storage or antivirus readiness
       responses:
-        '200':
-          description: Alive
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status: {type: string, enum: [ok]}
-        default: {$ref: '#/components/responses/Error'}
+        '200': { description: Process is running }
   /readyz:
     get:
-      summary: Verify antivirus connection and loaded signature age
       responses:
-        '200':
-          description: Ready; antivirus is ready or explicitly disabled in development
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status, antivirus]
-                properties:
-                  status: {type: string, enum: [ok]}
-                  antivirus: {type: string, enum: [ready, disabled]}
-        '503':
-          description: Scanner unavailable, invalid response or loaded signatures outside freshness policy
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status: {type: string, enum: [unavailable]}
-                  antivirus: {type: string, enum: [unavailable]}
-        default: {$ref: '#/components/responses/Error'}
+        '200': { description: Service is running; no scanner dependency }
   /api/v1/config:
     get:
-      summary: Discover configured limits
       responses:
         '200':
-          description: Limits
+          description: Current browser encryption version and limits
           content:
             application/json:
               schema:
                 type: object
-                required: [max_file_size, default_ttl_seconds, max_ttl_seconds, min_password_characters, max_password_characters, encryption, antivirus_enabled, antivirus_ready]
+                required:
+                  [
+                    max_file_size,
+                    max_ciphertext_size,
+                    default_ttl_seconds,
+                    max_ttl_seconds,
+                    max_password_characters,
+                    encryption,
+                  ]
                 properties:
-                  max_file_size: {type: integer, format: int64}
-                  default_ttl_seconds: {type: integer}
-                  max_ttl_seconds: {type: integer}
-                  min_password_characters: {type: integer, enum: [1]}
-                  max_password_characters: {type: integer, enum: [32]}
-                  antivirus_enabled: {type: boolean, description: Whether upload scanning is configured; actual scan result is per file.}
-                  antivirus_ready: {type: boolean, description: Whether the configured scanner and loaded signature age currently pass readiness checks.}
-                  encryption: {type: string, enum: [server_side_aes_256_gcm]}
-        default: {$ref: '#/components/responses/Error'}
+                  max_file_size: { type: integer, minimum: 1 }
+                  max_ciphertext_size: { type: integer, minimum: 40 }
+                  default_ttl_seconds: { type: integer }
+                  max_ttl_seconds: { type: integer }
+                  max_password_characters: { type: integer, const: 32 }
+                  encryption: { const: e2ee_aes_256_gcm_v1 }
   /api/v1/files:
     post:
-      summary: Upload an opaque file
-      description: |
-        Up to configured size (100 MiB default). 10 uploads/IP/minute.
-        Empty files are supported. Headers must never be recorded in logs.
+      description: Upload opaque browser ciphertext. Filename/password headers are rejected. The server cannot authenticate encrypted contents.
       parameters:
         - in: header
-          name: X-File-Name
+          name: X-Safelink-Encryption
           required: true
-          description: Percent-encoded UTF-8 filename. Decoded name 1–240 bytes, no path/control/format characters.
-          schema: {type: string}
-        - in: header
-          name: X-File-Password
-          description: Optional percent-encoded password, 1–32 Unicode characters after decoding.
-          schema: {type: string, writeOnly: true}
+          schema: { const: e2ee_aes_256_gcm_v1 }
         - in: header
           name: X-Expires-In
-          description: TTL in seconds. Default 86400.
-          schema: {type: integer, minimum: 60, maximum: 604800}
+          schema: { type: integer, minimum: 60, maximum: 604800 }
       requestBody:
         required: true
         content:
           application/octet-stream:
-            schema: {type: string, format: binary}
+            schema:
+              {
+                type: string,
+                format: binary,
+                description: SLENC001 container from the browser client,
+              }
       responses:
         '201':
-          description: Published. The deletion secret is returned only here.
-          headers:
-            Location:
-              schema: {type: string}
-              description: Metadata API path.
+          description: Published. The browser appends its secret URL fragment locally.
           content:
             application/json:
               schema:
                 type: object
                 required: [file, share_url, delete_token]
                 properties:
-                  file: {$ref: '#/components/schemas/File'}
-                  share_url: {type: string, format: uri}
-                  delete_token: {type: string, minLength: 32, maxLength: 32}
-        default: {$ref: '#/components/responses/Error'}
+                  file: { $ref: '#/components/schemas/File' }
+                  share_url:
+                    {
+                      type: string,
+                      format: uri,
+                      description: Contains no fragment or encryption key,
+                    }
+                  delete_token:
+                    { type: string, description: Returned once; independent from encryption keys }
+        '400': { description: Invalid container, mode or prohibited plaintext metadata headers }
+        '413': { description: Ciphertext exceeds configured cap }
+        '415': { description: Expected application/octet-stream }
+        '429': { description: Rate limited }
+        '503': { description: Concurrency limit reached }
+        '507': { description: Storage quota reached }
   /api/v1/files/{id}:
     parameters:
-      - {$ref: '#/components/parameters/FileID'}
+      - { $ref: '#/components/parameters/ID' }
     get:
-      summary: Get public metadata
       responses:
         '200':
-          description: Metadata, never envelope or deletion hash
+          description: Public metadata; E2EE names and plaintext sizes are not exposed
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/File'}
-        default: {$ref: '#/components/responses/Error'}
+              schema: { $ref: '#/components/schemas/File' }
+        '404': { description: Missing, deleted or expired }
     delete:
-      summary: Revoke using the upload deletion secret
-      security: [{DeleteToken: []}]
+      security: [{ deletionCapability: [] }]
       responses:
-        '204': {description: Revoked. An already-open transfer may finish.}
-        default: {$ref: '#/components/responses/Error'}
+        '204': { description: Deleted }
+        '401': { description: Wrong or missing deletion capability }
+        '404': { description: Missing, deleted or expired }
+  /api/v1/files/{id}/download:
+    parameters:
+      - { $ref: '#/components/parameters/ID' }
+    get:
+      description: New records return exact opaque ciphertext with a generic filename. Legacy protected records require their existing access token.
+      responses:
+        '200':
+          description: Attachment. Browser authenticates and decrypts E2EE files locally.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { description: Missing/invalid legacy access grant }
+        '404': { description: Missing, deleted or expired }
   /api/v1/files/{id}/unlock:
     parameters:
-      - {$ref: '#/components/parameters/FileID'}
+      - { $ref: '#/components/parameters/ID' }
     post:
-      summary: Validate password and obtain a short-lived download grant
-      description: 10 requests/IP/minute and 10 requests/file/minute. Unknown JSON fields are rejected.
+      deprecated: true
+      description: Legacy server-encrypted files only. E2EE files reject this operation; their passwords stay in the browser.
       requestBody:
         required: true
         content:
@@ -143,79 +127,43 @@ paths:
               additionalProperties: false
               required: [password]
               properties:
-                password: {type: string, writeOnly: true}
+                password: { type: string, writeOnly: true }
       responses:
         '200':
-          description: Reusable grant, valid up to 5 minutes and never beyond file expiry
+          description: Short-lived legacy grant
           content:
             application/json:
               schema:
                 type: object
-                required: [token, expires_at]
                 properties:
-                  token: {type: string}
-                  expires_at: {type: string, format: date-time}
-        default: {$ref: '#/components/responses/Error'}
-  /api/v1/files/{id}/download:
-    parameters:
-      - {$ref: '#/components/parameters/FileID'}
-    get:
-      summary: Download a fully authenticated attachment
-      description: |
-        Bearer grant required for a protected file; no authorization required for public files.
-        GET only; HEAD and Range downloads are not supported. Uses original filename.
-      security: [{DownloadToken: []}, {}]
-      responses:
-        '200':
-          description: Original bytes, application/octet-stream, always attachment
-          headers:
-            Content-Disposition:
-              schema: {type: string}
-            Content-Length:
-              schema: {type: integer, format: int64}
-          content:
-            application/octet-stream:
-              schema: {type: string, format: binary}
-        default: {$ref: '#/components/responses/Error'}
+                  token: { type: string }
+                  expires_at: { type: string, format: date-time }
+        '400': { description: E2EE record or invalid request }
+        '401': { description: Wrong legacy password }
 components:
   securitySchemes:
-    DownloadToken: {type: http, scheme: bearer, description: "Grant from unlock, never put in URL."}
-    DeleteToken: {type: http, scheme: bearer, description: "Secret returned once on upload, never put in URL."}
+    deletionCapability: { type: http, scheme: bearer }
   parameters:
-    FileID:
+    ID:
       in: path
       name: id
       required: true
-      schema: {type: string, pattern: '^[A-Za-z0-9_-]{32}$'}
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{32}$' }
   schemas:
     File:
       type: object
-      required: [id, name, size, created_at, expires_at, password_protected, scan_status, encryption]
+      required: [id, size, created_at, expires_at, encryption, password_protected]
       properties:
-        id: {type: string}
-        name: {type: string}
-        size: {type: integer, format: int64, minimum: 0}
-        created_at: {type: string, format: date-time}
-        expires_at: {type: string, format: date-time}
-        password_protected: {type: boolean}
-        scan_status: {type: string, enum: [clean, not_scanned]}
-        encryption: {type: string, enum: [server_side_aes_256_gcm]}
-    Error:
-      type: object
-      required: [error]
-      properties:
-        error:
-          type: string
-          enum: [invalid_input, access_denied, not_found, storage_full, file_too_large, busy, unsafe_file, scanner_unavailable, internal_error, rate_limited, origin_denied, query_parameters_not_supported, expected_octet_stream, expected_json, head_not_supported]
-  responses:
-    Error:
-      description: |
-        JSON application errors: 400 invalid input, 401 access denied, 403 origin denied,
-        404 unknown/expired/deleted file, 413 oversized upload, 415 content type,
-        422 infection, 429 rate limit, 500 internal error, 503 busy/scanner,
-        507 storage quota. 429 and busy include Retry-After.
-        Router/protocol errors (404 route, 405 method, malformed HTTP) may be plain text.
-        All application responses are no-store. API total limit 120/IP/minute.
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/Error'}
+        id: { type: string }
+        name:
+          { type: string, description: Empty for E2EE; original filename for legacy records only }
+        size:
+          { type: integer, description: Ciphertext length for E2EE; plaintext length for legacy }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        password_protected:
+          {
+            type: boolean,
+            description: Legacy password flag. E2EE protection mode is known only from the secret URL fragment.,
+          }
+        encryption: { enum: [e2ee_aes_256_gcm_v1, server_side_aes_256_gcm] }

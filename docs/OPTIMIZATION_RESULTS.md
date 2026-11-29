@@ -1,3 +1,5 @@
+> Historical report for the previous server-encrypted architecture. Current behavior and checks: README.md and docs/E2EE.md. Previous scanning instructions no longer apply.
+
 # результаты оптимизации
 
 дата: 2026-11-27. среда: macOS arm64, apple m4, go 1.27.4. исходная версия: коммит `1184238`, до изменений производительности.

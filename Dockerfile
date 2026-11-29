@@ -13,11 +13,3 @@ USER 65532:65532
 ENV SAFELINK_ADDR=0.0.0.0:8080 SAFELINK_DATA_DIR=/data
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/safelink"]
-
-FROM runtime AS scanner
-USER root
-RUN apk add --no-cache clamav
-USER 65532:65532
-ENV SAFELINK_CLAMSCAN=/usr/bin/clamscan
-
-FROM runtime AS final

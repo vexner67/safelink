@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"github.com/vexner67/safelink/internal/cryptobox"
-	"github.com/vexner67/safelink/internal/scanner"
 	"github.com/vexner67/safelink/internal/storage"
 	"os"
 	"testing"
@@ -20,16 +19,17 @@ func BenchmarkUpload1MiB(b *testing.B) {
 	}
 	defer disk.Close()
 	v, _ := cryptobox.New(make([]byte, 32))
-	s, err := New(disk, v, scanner.Disabled{}, disk.Temp, cryptobox.ID, Config{MaxSize: 2 << 20, MaxTTL: time.Hour, DefaultTTL: time.Hour, TokenTTL: time.Minute, Concurrency: 4})
+	s, err := New(disk, v, disk.Temp, cryptobox.ID, Config{MaxSize: 2 << 20, MaxTTL: time.Hour, DefaultTTL: time.Hour, TokenTTL: time.Minute, Concurrency: 4})
 	if err != nil {
 		b.Fatal(err)
 	}
 	data := make([]byte, 1<<20)
+	copy(data, CiphertextMagic)
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		created, err := s.Upload(context.Background(), Upload{Name: "bench.bin", Body: bytes.NewReader(data)})
+		created, err := s.Upload(context.Background(), Upload{Body: bytes.NewReader(data)})
 		if err != nil {
 			b.Fatal(err)
 		}

@@ -1,25 +1,25 @@
 # Architecture
 
-Dependencies point inward: `cmd` wires adapters to application ports; HTTP and disk adapters call the application/domain; domain imports only the standard library.
+Dependencies point inward: cmd composes adapters; HTTP and disk adapters call application/domain ports. Go has no external module dependencies. Browser crypto uses native Web Crypto.
 
-## Upload
+## New uploads
 
-Validate metadata → acquire bounded operation slot → quarantine and scan when required (otherwise stream directly) → random file key → encrypt to private temporary blob → reserve quota/count/ID → transfer ciphertext ownership by rename into hidden pending directory → persist metadata → fsync → atomic rename → return link and deletion capability. Failure before publication removes temporary files. A crash leaves private staging/pending directories, removed on next startup.
+Browser: choose file → random file key → encrypt name, size and contents → optionally password-wrap the key → upload ciphertext → append key only to the URL fragment.
 
-## Download
+Server: validate mode and container limits → acquire bounded operation slot → copy opaque ciphertext into a private staging file → reserve exact quota/count → atomically publish ciphertext and metadata → return link ID and independent deletion capability. Failure removes staging. Startup removes incomplete staging and tombstones.
 
-Check metadata/expiry → unwrap public key or validate encrypted access grant → decrypt all frames into bounded private temporary file → verify exact size, terminator, expiry and continued presence → set attachment headers → copy response → remove plaintext and release operation slot. The slot remains held during a slow client transfer.
+## New downloads
 
-## Revocation
+Server: validate existence and expiry → acquire operation slot → read ciphertext into bounded private temporary file → check exact ciphertext size and continued presence → serve generic attachment → remove temporary file and release slot. No decryption key is needed.
 
-Constant-time compare deletion-secret hash → rename entire file directory to hidden tombstone → fsync directory → remove tombstone → reclaim logical quota. Startup removes incomplete tombstones. There is no persistent token table; checking file presence makes old grants unusable for new requests.
+Browser: read local URL fragment → obtain ciphertext → locally unwrap key if password-protected → authenticate/decrypt entire container → validate encrypted metadata/size → display original name and offer Blob attachment. Availability is rechecked before a subsequent save. Completed downloads cannot be recalled.
 
-## Storage contract
+## Legacy files
 
-Each visible `files/{random-id}/` has `metadata.json` and encrypted `blob`. Metadata contains envelope, salt, deletion hash and public fields. Private `staging/` contains operation temporaries. `key-id` holds only SHA-256 of the high-entropy master key; `.lock` enforces one owner. Do not modify contents while the service runs. Back up a stopped volume for a coherent snapshot, preserving permissions, and keep its original master key separately.
+The existing vault, authenticated framing, master-key fingerprint, password unlock and grants remain only for reads of records without client_encrypted=true. They preserve existing user data. New uploads always use the E2EE mode; the API rejects plaintext filename and password headers. A pure E2EE store needs no master key.
 
-Persistent quota counts ciphertext bytes and file count. Temporary data is separately bounded by file-size × active-operation limits, including ClamAV scratch space under its explicit max-file/max-scan limits. HTTP's read/write timeouts bound network transfers. The limiter holds at most 10000 one-minute buckets. A bounded metadata index is rebuilt at startup and maintained under an RWMutex. Cleanup snapshots expired IDs without rereading metadata files. Bulk copying and file sync occur outside the index lock; quota/count/ID reservations prevent concurrent oversubscription. Short publication and deletion metadata operations still serialize. Use a database/object store if local-disk bounds become unsuitable.
+## Storage
 
-The embedded client implements `/` upload and `/f/{id}` metadata, unlock and download states. Upload password is percent-encoded in a header over TLS; unlock uses JSON; access/deletion tokens use Authorization, never URLs. Tokens remain in transient client state. User filenames use textContent, shared links use input.value and downloads keep the original filename. No runtime CDN, framework, analytics, localStorage or sessionStorage is used.
+Each files/{random-id}/ contains metadata.json and blob. New metadata has client_encrypted=true, ciphertext size and creation/expiry times, empty key envelope/name, and SHA-256 of the deletion capability. New blob bytes are exactly the browser ciphertext. Legacy records retain their old fields. No content transformation or scanning occurs.
 
-
+The disk adapter bounds file count and ciphertext quota, indexes private metadata copies, serializes publication/deletion, fsyncs bundles and uses tombstones for crash recovery. Deletion compares capability hashes in constant time. One process owns a private local volume; use a database/object store for multi-process operation. HTTP/body/time/concurrency/rate limits remain server responsibilities.

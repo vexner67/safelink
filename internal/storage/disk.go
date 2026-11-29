@@ -436,3 +436,15 @@ func (d *Disk) BindIdentity(identity []byte) error {
 	}
 	return syncDir(d.root)
 }
+
+// HasLegacyFiles identifies data that still needs the original server encryption key.
+func (d *Disk) HasLegacyFiles() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	for _, m := range d.files {
+		if !m.ClientEncrypted {
+			return true
+		}
+	}
+	return false
+}

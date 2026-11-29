@@ -3,24 +3,19 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"github.com/vexner67/safelink/internal/cryptobox"
 	"github.com/vexner67/safelink/internal/domain"
-	"github.com/vexner67/safelink/internal/scanner"
 	"github.com/vexner67/safelink/internal/storage"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-type failingScanner struct{ err error }
-
-func (f failingScanner) Scan(context.Context, string) (string, error) { return "", f.err }
-func makeService(t *testing.T, scan Scanner) (*Service, *storage.Disk) {
+func makeService(t *testing.T) (*Service, *storage.Disk) {
 	t.Helper()
 	root := t.TempDir()
 	os.Chmod(root, 0700)
@@ -30,19 +25,19 @@ func makeService(t *testing.T, scan Scanner) (*Service, *storage.Disk) {
 	}
 	t.Cleanup(func() { disk.Close() })
 	vault, _ := cryptobox.New(cryptobox.Random(32))
-	s, err := New(disk, vault, scan, disk.Temp, cryptobox.ID, Config{MaxSize: 4096, MaxTTL: time.Hour, DefaultTTL: time.Hour, TokenTTL: time.Minute, Concurrency: 2})
+	s, err := New(disk, vault, disk.Temp, cryptobox.ID, Config{MaxSize: 4096, MaxTTL: time.Hour, DefaultTTL: time.Hour, TokenTTL: time.Minute, Concurrency: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s, disk
 }
 func TestExpiryAndGrants(t *testing.T) {
-	s, _ := makeService(t, scanner.Disabled{})
+	s, _ := makeService(t)
 	now := time.Now()
 	s.now = func() time.Time { return now }
 	ctx := context.Background()
-	in := Upload{Name: "x.bin", Password: "correct horse battery staple", Body: bytes.NewReader([]byte("secret"))}
-	created, err := s.Upload(ctx, in)
+	in := legacyInput{Name: "x.bin", Password: "correct horse battery staple", Body: bytes.NewReader([]byte("secret"))}
+	created, err := legacyUpload(s, ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +45,7 @@ func TestExpiryAndGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := s.Upload(ctx, Upload{Name: "y.bin", Password: in.Password, Body: bytes.NewReader(nil)})
+	other, err := legacyUpload(s, ctx, legacyInput{Name: "y.bin", Password: in.Password, Body: bytes.NewReader(nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,22 +64,6 @@ func TestExpiryAndGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestScannerFailsClosed(t *testing.T) {
-	for _, failure := range []error{domain.ErrInfected, domain.ErrScan} {
-		s, d := makeService(t, failingScanner{failure})
-		_, err := s.Upload(context.Background(), Upload{Name: "virus.bin", Body: bytes.NewReader([]byte("test"))})
-		if !errors.Is(err, failure) {
-			t.Fatal(err)
-		}
-		entries, err := os.ReadDir(diskFiles(d))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(entries) != 0 {
-			t.Fatal("published failed scan")
-		}
-	}
-}
 
 // Derive the private root from a temporary file; the repository does not expose paths.
 func diskFiles(d *storage.Disk) string {
@@ -93,9 +72,9 @@ func diskFiles(d *storage.Disk) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(f.Name())), "files")
 }
 func TestConcurrentOperationsBounded(t *testing.T) {
-	s, _ := makeService(t, scanner.Disabled{})
+	s, _ := makeService(t)
 	ctx := context.Background()
-	created, err := s.Upload(ctx, Upload{Name: "x", Body: bytes.NewReader([]byte("data"))})
+	created, err := legacyUpload(s, ctx, legacyInput{Name: "x", Body: bytes.NewReader([]byte("data"))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,9 +106,9 @@ func TestConcurrentOperationsBounded(t *testing.T) {
 	wg.Wait()
 }
 func TestTamperedBlobDoesNotDownload(t *testing.T) {
-	s, disk := makeService(t, scanner.Disabled{})
+	s, disk := makeService(t)
 	ctx := context.Background()
-	created, err := s.Upload(ctx, Upload{Name: "x", Body: bytes.NewReader([]byte("data"))})
+	created, err := legacyUpload(s, ctx, legacyInput{Name: "x", Body: bytes.NewReader([]byte("data"))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,67 +130,36 @@ func TestTamperedBlobDoesNotDownload(t *testing.T) {
 	}
 }
 
-func TestDisabledScannerNeedsOnlyCiphertextTemp(t *testing.T) {
-	s, d := makeService(t, scanner.Disabled{})
-	calls := 0
-	s.temp = func() (*os.File, error) { calls++; return d.Temp() }
-	created, err := s.Upload(context.Background(), Upload{Name: "test.bin", Body: bytes.NewReader([]byte("test"))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 {
-		t.Fatal("unexpected plaintext spool", calls)
-	}
-	download, err := s.Download(context.Background(), created.File.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	download.Close()
-	closed := make(chan struct{})
-	go func() { download.Close(); close(closed) }()
-	select {
-	case <-closed:
-	case <-time.After(time.Second):
-		t.Fatal("double close blocked")
-	}
+// Fixtures exercise compatibility with files stored before browser encryption.
+type legacyInput struct {
+	Name, Password string
+	Body           *bytes.Reader
 }
 
-type unavailableScanner struct{}
-
-func (unavailableScanner) Ready(context.Context) error                  { return domain.ErrScan }
-func (unavailableScanner) Scan(context.Context, string) (string, error) { return "", domain.ErrScan }
-
-type observedReader struct{ read bool }
-
-func (r *observedReader) Read(p []byte) (int, error) { r.read = true; return 0, io.EOF }
-func TestUnavailableScannerRejectsBeforeBody(t *testing.T) {
-	s, _ := makeService(t, unavailableScanner{})
-	body := &observedReader{}
-	if _, err := s.Upload(context.Background(), Upload{Name: "test.bin", Body: body}); !errors.Is(err, domain.ErrScan) {
-		t.Fatal(err)
+func legacyUpload(s *Service, ctx context.Context, in legacyInput) (Created, error) {
+	id, secret := s.randomID(), s.randomID()
+	key, envelope, err := s.vault.NewKey(id, in.Password)
+	if err != nil {
+		return Created{}, err
 	}
-	if body.read {
-		t.Fatal("read body despite unavailable antivirus")
+	defer clear(key)
+	f, err := s.temp()
+	if err != nil {
+		return Created{}, err
 	}
-}
-
-func TestPasswordCharacterLimits(t *testing.T) {
-	for _, tc := range []struct {
-		name, password string
-		valid          bool
-	}{
-		{"unprotected", "", true},
-		{"single", "я", true},
-		{"ascii boundary", strings.Repeat("x", 32), true},
-		{"unicode boundary", strings.Repeat("🗝", 32), true},
-		{"too long", strings.Repeat("x", 33), false},
-		{"unicode too long", strings.Repeat("я", 33), false},
-		{"invalid UTF-8", string([]byte{0xff}), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := validPassword(tc.password); got != tc.valid {
-				t.Fatalf("validPassword = %v, want %v", got, tc.valid)
-			}
-		})
+	defer discard(f)
+	size := in.Body.Size()
+	if err = s.vault.Encrypt(f, in.Body, key, id); err != nil {
+		return Created{}, err
 	}
+	if _, err = f.Seek(0, 0); err != nil {
+		return Created{}, err
+	}
+	hash := sha256.Sum256([]byte(secret))
+	now := s.now()
+	m := domain.File{ID: id, Name: in.Name, Size: size, CreatedAt: now, ExpiresAt: now.Add(s.cfg.DefaultTTL), Envelope: envelope, DeleteHash: hash[:]}
+	if err = s.repo.Put(m, f); err != nil {
+		return Created{}, err
+	}
+	return Created{File: m, DeleteToken: secret}, nil
 }

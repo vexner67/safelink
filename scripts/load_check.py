@@ -11,7 +11,7 @@ def main():
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         origin = f'http://127.0.0.1:{port}'
-        env = dict(os.environ, SAFELINK_MASTER_KEY=base64.b64encode(os.urandom(32)).decode(), SAFELINK_DATA_DIR=root + '/data', SAFELINK_ADDR=f'127.0.0.1:{port}', SAFELINK_PUBLIC_URL=origin, SAFELINK_ALLOW_UNSCANNED='true', SAFELINK_CLAMSCAN='', SAFELINK_CLAMD_SOCKET='', SAFELINK_CONCURRENCY='4')
+        env = dict(os.environ, SAFELINK_MASTER_KEY=base64.b64encode(os.urandom(32)).decode(), SAFELINK_DATA_DIR=root + '/data', SAFELINK_ADDR=f'127.0.0.1:{port}', SAFELINK_PUBLIC_URL=origin, SAFELINK_CONCURRENCY='4')
         process = subprocess.Popen([str(pathlib.Path(args.binary).resolve())], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(100):
@@ -24,7 +24,7 @@ def main():
                     time.sleep(0.05)
             results = []
             for size in (1 << 20, 8 << 20):
-                payload = b'x' * size
+                payload = b'SLENC001' + b'x' * (size - 8)
                 for concurrency in (1, 4):
                     if results:
                         process.terminate()
@@ -51,7 +51,7 @@ def main():
 
                     def operation(_):
                         start = time.perf_counter()
-                        request = urllib.request.Request(origin + '/api/v1/files', data=payload, method='POST', headers={'Content-Type': 'application/octet-stream', 'X-File-Name': 'load.bin'})
+                        request = urllib.request.Request(origin + '/api/v1/files', data=payload, method='POST', headers={'Content-Type': 'application/octet-stream', 'X-Safelink-Encryption': 'e2ee_aes_256_gcm_v1'})
                         with urllib.request.urlopen(request, timeout=60) as response:
                             created = json.load(response)
                         uploaded = time.perf_counter()
@@ -59,7 +59,7 @@ def main():
                         with urllib.request.urlopen(origin + path + '/download', timeout=60) as response:
                             received = 0
                             while (chunk := response.read(65536)):
-                                assert chunk == b'x' * len(chunk)
+                                assert chunk == payload[received:received + len(chunk)]
                                 received += len(chunk)
                             assert received == size
                         downloaded = time.perf_counter()
@@ -77,7 +77,7 @@ def main():
                     elapsed = time.perf_counter() - start
                     percentile = lambda values: sorted(values)[max(0, int(len(values) * 0.95 + 0.999) - 1)]
                     results.append(dict(size_bytes=size, concurrency=concurrency, transfers=len(samples), elapsed_seconds=round(elapsed, 4), roundtrip_mib_per_second=round(size * 2 * len(samples) / (1 << 20) / elapsed, 2), upload_p50_ms=round(statistics.median((x[0] for x in samples)), 2), upload_p95_ms=round(percentile([x[0] for x in samples]), 2), download_p50_ms=round(statistics.median((x[1] for x in samples)), 2), download_p95_ms=round(percentile([x[1] for x in samples]), 2), sampled_peak_rss_kib=peak[0]))
-            pathlib.Path(args.output).write_text(json.dumps({'parameters': {'sizes_mib': [1, 8], 'concurrency': [1, 4], 'rounds': 2, 'rss_sampling_ms': 10, 'tls': False, 'antivirus': False, 'password': False}, 'results': results}, indent=2) + '\n')
+            pathlib.Path(args.output).write_text(json.dumps({'parameters': {'sizes_mib': [1, 8], 'concurrency': [1, 4], 'rounds': 2, 'rss_sampling_ms': 10, 'tls': False, 'browser_crypto_benchmarked': False, 'password': False}, 'results': results}, indent=2) + '\n')
             print(json.dumps(results, indent=2))
         finally:
             process.terminate()

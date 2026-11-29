@@ -16,7 +16,6 @@ import (
 	"github.com/vexner67/safelink/internal/config"
 	"github.com/vexner67/safelink/internal/cryptobox"
 	"github.com/vexner67/safelink/internal/httpapi"
-	"github.com/vexner67/safelink/internal/scanner"
 	"github.com/vexner67/safelink/internal/storage"
 	"github.com/vexner67/safelink/internal/web"
 )
@@ -34,28 +33,28 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer clear(c.MasterKey)
-	vault, err := cryptobox.New(c.MasterKey)
-	if err != nil {
-		return err
+	var vault *cryptobox.Vault
+	if len(c.MasterKey) != 0 {
+		vault, err = cryptobox.New(c.MasterKey)
+		if err != nil {
+			return err
+		}
 	}
 	disk, err := storage.New(c.DataDir, c.Quota, c.MaxFiles)
 	if err != nil {
 		return err
 	}
 	defer disk.Close()
-	fingerprint := sha256.Sum256(c.MasterKey)
-	if err = disk.BindIdentity(fingerprint[:]); err != nil {
-		return err
+	if disk.HasLegacyFiles() {
+		if vault == nil {
+			return errors.New("existing server-encrypted files require their original SAFELINK_MASTER_KEY")
+		}
+		fingerprint := sha256.Sum256(c.MasterKey)
+		if err = disk.BindIdentity(fingerprint[:]); err != nil {
+			return err
+		}
 	}
-	var scan app.Scanner = scanner.Disabled{}
-	if c.ClamdSocket != "" {
-		scan = scanner.Clamd{Socket: c.ClamdSocket, Timeout: 30 * time.Second, MaxBytes: c.App.MaxSize, MaxDatabaseAge: scanner.DefaultMaxDatabaseAge}
-	} else if c.Scanner != "" {
-		scan = scanner.ClamAV{Binary: c.Scanner, Timeout: 30 * time.Second, MaxBytes: c.App.MaxSize}
-	} else {
-		log.Warn("antivirus scanning disabled; files will be marked not_scanned")
-	}
-	service, err := app.New(disk, vault, scan, disk.Temp, cryptobox.ID, c.App)
+	service, err := app.New(disk, vault, disk.Temp, cryptobox.ID, c.App)
 	if err != nil {
 		return err
 	}

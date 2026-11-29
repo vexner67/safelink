@@ -1,3 +1,5 @@
+> Historical report for the previous server-encrypted architecture. Current behavior and checks: README.md and docs/E2EE.md. Previous scanning instructions no longer apply.
+
 # Verification report
 
 Date: 2026-11-27 (Europe/Moscow). Local implementation in `/Users/vexner/dev/safelink`.

@@ -2,6 +2,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -9,11 +10,8 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/vexner67/safelink/internal/domain"
 )
@@ -26,12 +24,8 @@ type Vault interface {
 	SealToken([]byte) (string, error)
 	OpenToken(string) ([]byte, error)
 }
-type Scanner interface {
-	Scan(context.Context, string) (string, error)
-}
 type TempFactory func() (*os.File, error)
 type Config struct {
-	ScannerEnabled               bool
 	MaxSize                      int64
 	MaxTTL, DefaultTTL, TokenTTL time.Duration
 	Concurrency                  int
@@ -39,7 +33,6 @@ type Config struct {
 type Service struct {
 	repo     domain.Repository
 	vault    Vault
-	scanner  Scanner
 	temp     TempFactory
 	randomID func() string
 	cfg      Config
@@ -47,11 +40,11 @@ type Service struct {
 	now      func() time.Time
 }
 
-func New(repo domain.Repository, vault Vault, scanner Scanner, temp TempFactory, randomID func() string, cfg Config) (*Service, error) {
+func New(repo domain.Repository, vault Vault, temp TempFactory, randomID func() string, cfg Config) (*Service, error) {
 	if cfg.MaxSize <= 0 || cfg.MaxSize > 1<<40 || cfg.MaxTTL <= 0 || cfg.DefaultTTL <= 0 || cfg.DefaultTTL > cfg.MaxTTL || cfg.TokenTTL <= 0 || cfg.Concurrency <= 0 {
 		return nil, errors.New("invalid application configuration")
 	}
-	return &Service{repo: repo, vault: vault, scanner: scanner, temp: temp, randomID: randomID, cfg: cfg, gate: make(chan struct{}, cfg.Concurrency), now: time.Now}, nil
+	return &Service{repo: repo, vault: vault, temp: temp, randomID: randomID, cfg: cfg, gate: make(chan struct{}, cfg.Concurrency), now: time.Now}, nil
 }
 func (s *Service) acquire() error {
 	select {
@@ -63,25 +56,15 @@ func (s *Service) acquire() error {
 }
 func (s *Service) release()       { <-s.gate }
 func (s *Service) Limits() Config { return s.cfg }
-func validName(name string) bool {
-	if name == "" || name == "." || name == ".." || len(name) > 240 || !utf8.ValidString(name) || strings.TrimSpace(name) != name {
-		return false
-	}
-	for _, r := range name {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune(`/\:`, r) {
-			return false
-		}
-	}
-	return true
-}
-func validPassword(p string) bool {
-	return p == "" || (utf8.ValidString(p) && utf8.RuneCountInString(p) <= 32)
-}
+
+// CiphertextOverhead bounds the encrypted name/size header, nonce and authentication tag.
+const CiphertextOverhead int64 = 16384
+const CiphertextMagic = "SLENC001"
+const ClientEncryption = "e2ee_aes_256_gcm_v1"
 
 type Upload struct {
-	Name, Password string
-	TTL            time.Duration
-	Body           io.Reader
+	TTL  time.Duration
+	Body io.Reader
 }
 type Created struct {
 	File        domain.File
@@ -96,13 +79,10 @@ type StagedPublisher interface {
 	Publish(domain.File, string) error
 }
 
-// FileScanPolicy can opt out of plaintext quarantine only when the adapter needs no file.
-// An unknown scanner is always treated as requiring quarantine.
-type FileScanPolicy interface{ RequiresFile() bool }
-
+// Upload accepts only the browser-encrypted container, never plaintext or passwords.
 func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 	var result Created
-	if !validName(in.Name) || !validPassword(in.Password) {
+	if in.Body == nil {
 		return result, domain.ErrInvalid
 	}
 	if in.TTL == 0 {
@@ -115,52 +95,12 @@ func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 		return result, err
 	}
 	defer s.release()
-	if err := s.Ready(ctx); err != nil {
-		return result, domain.ErrScan
+	source := &contextReader{ctx: ctx, r: in.Body}
+	header := make([]byte, len(CiphertextMagic))
+	if _, err := io.ReadFull(source, header); err != nil || string(header) != CiphertextMagic {
+		return result, domain.ErrInvalid
 	}
-	counted := &countingReader{r: io.LimitReader(&contextReader{ctx: ctx, r: in.Body}, s.cfg.MaxSize+1)}
-	var source io.Reader = counted
-	requiresFile := true
-	if policy, ok := s.scanner.(FileScanPolicy); ok {
-		requiresFile = policy.RequiresFile()
-	}
-	var status string
-	if requiresFile {
-		plain, err := s.temp()
-		if err != nil {
-			return result, err
-		}
-		defer discard(plain)
-		if _, err = io.Copy(plain, counted); err != nil {
-			return result, err
-		}
-		if counted.n > s.cfg.MaxSize {
-			return result, domain.ErrTooLarge
-		}
-		if err = ctx.Err(); err != nil {
-			return result, err
-		}
-		status, err = s.scanner.Scan(ctx, plain.Name())
-		if err != nil {
-			return result, err
-		}
-		if _, err = plain.Seek(0, 0); err != nil {
-			return result, err
-		}
-		source = &contextReader{ctx: ctx, r: plain}
-	} else {
-		var err error
-		status, err = s.scanner.Scan(ctx, "")
-		if err != nil {
-			return result, err
-		}
-	}
-	id := s.randomID()
-	key, envelope, err := s.vault.NewKey(id, in.Password)
-	if err != nil {
-		return result, err
-	}
-	defer clear(key)
+	counted := &countingReader{r: io.LimitReader(io.MultiReader(bytes.NewReader(header), source), s.cfg.MaxSize+CiphertextOverhead+1)}
 	encrypted, err := s.temp()
 	if err != nil {
 		return result, err
@@ -173,19 +113,22 @@ func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 			discard(encrypted)
 		}
 	}()
-	if err = s.vault.Encrypt(encrypted, source, key, id); err != nil {
+	if _, err = io.Copy(encrypted, counted); err != nil {
 		return result, err
 	}
-	if counted.n > s.cfg.MaxSize {
+	if counted.n > s.cfg.MaxSize+CiphertextOverhead {
 		return result, domain.ErrTooLarge
+	}
+	if counted.n < 40 {
+		return result, domain.ErrInvalid
 	}
 	if err = ctx.Err(); err != nil {
 		return result, err
 	}
-	secret := s.randomID()
+	id, secret := s.randomID(), s.randomID()
 	hash := sha256.Sum256([]byte(secret))
 	now := s.now().UTC()
-	m := domain.File{ID: id, Name: in.Name, Size: counted.n, CreatedAt: now, ExpiresAt: now.Add(in.TTL), ScanStatus: status, Envelope: envelope, DeleteHash: hash[:]}
+	m := domain.File{ID: id, Size: counted.n, CreatedAt: now, ExpiresAt: now.Add(in.TTL), ClientEncrypted: true, DeleteHash: hash[:]}
 	if publisher, ok := s.repo.(StagedPublisher); ok {
 		transferred = true
 		err = publisher.Publish(m, encrypted.Name())
@@ -247,6 +190,9 @@ func (s *Service) Unlock(ctx context.Context, id, password string) (Access, erro
 	if err = ctx.Err(); err != nil {
 		return result, err
 	}
+	if m.ClientEncrypted {
+		return result, domain.ErrInvalid
+	}
 	key, err := s.vault.OpenKey(id, password, m.Envelope)
 	if err != nil {
 		return result, domain.ErrUnauthorized
@@ -287,6 +233,39 @@ func (s *Service) Download(ctx context.Context, id, token string) (*Download, er
 	m, err := s.Metadata(id)
 	if err != nil {
 		return nil, err
+	}
+	if m.ClientEncrypted {
+		blob, err := s.repo.Open(id)
+		if err != nil {
+			return nil, err
+		}
+		defer blob.Close()
+		encrypted, err := s.temp()
+		if err != nil {
+			return nil, err
+		}
+		ready := false
+		defer func() {
+			if !ready {
+				discard(encrypted)
+			}
+		}()
+		n, err := io.Copy(encrypted, &contextReader{ctx: ctx, r: io.LimitReader(blob, m.Size+1)})
+		if err != nil {
+			return nil, err
+		}
+		if n != m.Size {
+			return nil, errors.New("ciphertext size mismatch")
+		}
+		if _, err = s.Metadata(id); err != nil {
+			return nil, err
+		}
+		if _, err = encrypted.Seek(0, 0); err != nil {
+			return nil, err
+		}
+		ready = true
+		ok = true
+		return &Download{File: m, Body: encrypted, release: s.release}, nil
 	}
 	var key []byte
 	if m.Protected() {
@@ -368,14 +347,4 @@ func (r *contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.r.Read(p)
-}
-
-// ReadinessChecker belongs to the application port, independent of the scanner adapter.
-type ReadinessChecker interface{ Ready(context.Context) error }
-
-func (s *Service) Ready(ctx context.Context) error {
-	if checker, ok := s.scanner.(ReadinessChecker); ok {
-		return checker.Ready(ctx)
-	}
-	return nil
 }

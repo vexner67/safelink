@@ -1,3 +1,5 @@
+> Historical report for the previous server-encrypted architecture. Current behavior and checks: README.md and docs/E2EE.md. Previous scanning instructions no longer apply.
+
 # SafeLink: план реализации
 
 ## 1. Границы версии
