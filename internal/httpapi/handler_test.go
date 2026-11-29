@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"github.com/vexner67/safelink/internal/app"
 	"github.com/vexner67/safelink/internal/cryptobox"
@@ -138,4 +139,47 @@ func TestRejectClientSecretsInHeaders(t *testing.T) {
 		payload := append([]byte(app.CiphertextMagic), make([]byte, 64)...)
 		expect(t, request(h, "POST", "/api/v1/files", payload, map[string]string{"Content-Type": "application/octet-stream", "X-Safelink-Encryption": app.ClientEncryption, header: "private value"}), 400)
 	}
+}
+
+func TestRecoveryLifecycleAndValidation(t *testing.T) {
+	h := setup(t)
+	id := "abcdefghijklmnopqrstuvwxyz123456"
+	capsule := "1." + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x8d}, 153))
+	payload := append([]byte(app.CiphertextMagic), bytes.Repeat([]byte{0x84}, 64)...)
+	headers := map[string]string{"Content-Type": "application/octet-stream", "X-Safelink-Encryption": app.ClientEncryption, "X-Recovery-ID": id, "X-Recovery-Capsule": capsule}
+	for _, pair := range [][2]string{{id, ""}, {"", capsule}, {"bad", capsule}, {id, capsule[:len(capsule)-1]}, {id, "1." + strings.Repeat("#", 204)}, {id, "#v=1&k=secret"}} {
+		headers["X-Recovery-ID"], headers["X-Recovery-Capsule"] = pair[0], pair[1]
+		expect(t, request(h, "POST", "/api/v1/files", payload, headers), 400)
+	}
+	headers["X-Recovery-ID"], headers["X-Recovery-Capsule"] = id, capsule
+	w := request(h, "POST", "/api/v1/files", payload, headers)
+	expect(t, w, 201)
+	var created struct {
+		DeleteToken string `json:"delete_token"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &created)
+	path := "/api/v1/files/" + id
+	expect(t, request(h, "POST", "/api/v1/files", payload, headers), 409)
+	w = request(h, "GET", path, nil, nil)
+	expect(t, w, 200)
+	if strings.Contains(w.Body.String(), capsule) || strings.Contains(w.Body.String(), "recovery_capsule") {
+		t.Fatal("capsule leaked into public metadata")
+	}
+	w = request(h, "GET", path+"/recovery", nil, nil)
+	expect(t, w, 200)
+	var opened map[string]string
+	json.Unmarshal(w.Body.Bytes(), &opened)
+	if opened["capsule"] != capsule {
+		t.Fatal("capsule changed")
+	}
+	expect(t, request(h, "DELETE", path, nil, map[string]string{"Authorization": "Bearer " + created.DeleteToken}), 204)
+	expect(t, request(h, "GET", path+"/recovery", nil, nil), 404)
+	expect(t, request(h, "GET", "/api/v1/files/invalid/recovery", nil, nil), 404)
+}
+func TestRecoveryLookupRateLimit(t *testing.T) {
+	h := setup(t)
+	for i := 0; i < 10; i++ {
+		expect(t, request(h, "GET", "/api/v1/files/abcdefghijklmnopqrstuvwxyz123456/recovery", nil, nil), 404)
+	}
+	expect(t, request(h, "GET", "/api/v1/files/abcdefghijklmnopqrstuvwxyz123456/recovery", nil, nil), 429)
 }

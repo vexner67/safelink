@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,8 +65,10 @@ const CiphertextMagic = "SLENC001"
 const ClientEncryption = "e2ee_aes_256_gcm_v1"
 
 type Upload struct {
-	TTL  time.Duration
-	Body io.Reader
+	TTL             time.Duration
+	Body            io.Reader
+	RecoveryID      string
+	RecoveryCapsule string
 }
 type Created struct {
 	File        domain.File
@@ -82,7 +86,7 @@ type StagedPublisher interface {
 // Upload accepts only the browser-encrypted container, never plaintext or passwords.
 func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 	var result Created
-	if in.Body == nil {
+	if in.Body == nil || !validRecovery(in.RecoveryID, in.RecoveryCapsule) {
 		return result, domain.ErrInvalid
 	}
 	if in.TTL == 0 {
@@ -126,9 +130,12 @@ func (s *Service) Upload(ctx context.Context, in Upload) (Created, error) {
 		return result, err
 	}
 	id, secret := s.randomID(), s.randomID()
+	if in.RecoveryID != "" {
+		id = in.RecoveryID
+	}
 	hash := sha256.Sum256([]byte(secret))
 	now := s.now().UTC()
-	m := domain.File{ID: id, Size: counted.n, CreatedAt: now, ExpiresAt: now.Add(in.TTL), ClientEncrypted: true, DeleteHash: hash[:]}
+	m := domain.File{ID: id, Size: counted.n, CreatedAt: now, ExpiresAt: now.Add(in.TTL), ClientEncrypted: true, RecoveryCapsule: in.RecoveryCapsule, DeleteHash: hash[:]}
 	if publisher, ok := s.repo.(StagedPublisher); ok {
 		transferred = true
 		err = publisher.Publish(m, encrypted.Name())
@@ -347,4 +354,27 @@ func (r *contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.r.Read(p)
+}
+
+// Recovery IDs and capsules are opaque browser-generated values. No password or key is accepted.
+func validRecovery(id, capsule string) bool {
+	if id == "" && capsule == "" {
+		return true
+	}
+	rawID, err := base64.RawURLEncoding.Strict().DecodeString(id)
+	if err != nil || len(rawID) != 24 || len(capsule) != 206 || !strings.HasPrefix(capsule, "1.") {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(capsule[2:])
+	return err == nil && len(raw) == 153
+}
+func (s *Service) Recovery(id string) (string, error) {
+	m, err := s.Metadata(id)
+	if err != nil {
+		return "", err
+	}
+	if !m.ClientEncrypted || m.RecoveryCapsule == "" {
+		return "", domain.ErrNotFound
+	}
+	return m.RecoveryCapsule, nil
 }

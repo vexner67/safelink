@@ -39,6 +39,7 @@ func New(s *app.Service, baseURL string, log *slog.Logger) (http.Handler, error)
 	mux.HandleFunc("GET /api/v1/config", h.config)
 	mux.HandleFunc("POST /api/v1/files", h.upload)
 	mux.HandleFunc("GET /api/v1/files/{id}", h.metadata)
+	mux.HandleFunc("GET /api/v1/files/{id}/recovery", h.recovery)
 	mux.HandleFunc("POST /api/v1/files/{id}/unlock", h.unlock)
 	mux.HandleFunc("GET /api/v1/files/{id}/download", h.download)
 	mux.HandleFunc("DELETE /api/v1/files/{id}", h.remove)
@@ -93,6 +94,9 @@ func (h *Handler) failure(w http.ResponseWriter, err error) {
 	status := 500
 	code := "internal_error"
 	switch {
+	case errors.Is(err, domain.ErrConflict):
+		status = 409
+		code = "code_conflict"
 	case errors.Is(err, domain.ErrNotFound):
 		status = 404
 		code = "not_found"
@@ -174,7 +178,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, h.s.Limits().MaxSize+app.CiphertextOverhead)
-	created, err := h.s.Upload(r.Context(), app.Upload{TTL: ttl, Body: r.Body})
+	created, err := h.s.Upload(r.Context(), app.Upload{TTL: ttl, Body: r.Body, RecoveryID: r.Header.Get("X-Recovery-ID"), RecoveryCapsule: r.Header.Get("X-Recovery-Capsule")})
 	if err != nil {
 		h.failure(w, err)
 		return
@@ -266,4 +270,17 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ready(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]string{"status": "ok"})
+}
+
+func (h *Handler) recovery(w http.ResponseWriter, r *http.Request) {
+	if !h.rate.allow("recovery-ip/"+clientIP(r.RemoteAddr), 10) {
+		h.limited(w)
+		return
+	}
+	capsule, err := h.s.Recovery(r.PathValue("id"))
+	if err != nil {
+		h.failure(w, err)
+		return
+	}
+	respond(w, 200, map[string]string{"capsule": capsule})
 }

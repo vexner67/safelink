@@ -7,6 +7,7 @@ import (
 	"github.com/vexner67/safelink/internal/domain"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -240,5 +241,34 @@ func TestFailedPublishConsumesOwnedSource(t *testing.T) {
 	}
 	if _, err = os.Stat(f.Name()); !os.IsNotExist(err) {
 		t.Fatal("owned ciphertext leaked", err)
+	}
+}
+
+func TestRecoveryCapsulePersistsAcrossRestart(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	disk, err := New(root, 1<<20, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := domain.File{ID: "abcdefghijklmnopqrstuvwxyz123456", Size: 1, ClientEncrypted: true, RecoveryCapsule: "opaque-password-encrypted-capsule"}
+	if err = disk.Put(m, strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	disk.Close()
+	disk, err = New(root, 1<<20, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disk.Close()
+	actual, err := disk.Get(m.ID)
+	if err != nil || actual.RecoveryCapsule != m.RecoveryCapsule {
+		t.Fatal("capsule lost on restart", err)
+	}
+	if err = disk.Delete(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = disk.Get(m.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal("deleted capsule survives", err)
 	}
 }

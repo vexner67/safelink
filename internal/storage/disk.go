@@ -133,10 +133,10 @@ func (d *Disk) reserve(m domain.File, size int64) (int64, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if _, ok := d.files[m.ID]; ok {
-		return 0, errors.New("duplicate file ID")
+		return 0, domain.ErrConflict
 	}
 	if _, ok := d.pending[m.ID]; ok {
-		return 0, errors.New("duplicate pending ID")
+		return 0, domain.ErrConflict
 	}
 	available := d.quota - d.used
 	if d.count >= d.maxFiles || available < 0 {

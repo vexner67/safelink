@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"github.com/vexner67/safelink/internal/domain"
 	"io"
@@ -70,5 +71,23 @@ func TestRejectInvalidOrOversizeCiphertext(t *testing.T) {
 	body := append([]byte(CiphertextMagic), make([]byte, s.cfg.MaxSize+CiphertextOverhead+1-int64(len(CiphertextMagic)))...)
 	if _, err := s.Upload(context.Background(), Upload{Body: bytes.NewReader(body)}); !errors.Is(err, domain.ErrTooLarge) {
 		t.Fatal(err)
+	}
+}
+
+func TestRecoveryExpiry(t *testing.T) {
+	s, _ := makeService(t)
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	capsule := "1." + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x8d}, 153))
+	created, err := s.Upload(context.Background(), Upload{Body: bytes.NewReader(append([]byte(CiphertextMagic), bytes.Repeat([]byte{0x84}, 64)...)), RecoveryID: "abcdefghijklmnopqrstuvwxyz123456", RecoveryCapsule: capsule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual, err := s.Recovery(created.File.ID); err != nil || actual != capsule {
+		t.Fatal("recovery failed", err)
+	}
+	now = now.Add(2 * time.Hour)
+	if _, err := s.Recovery(created.File.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal("expired recovery accepted", err)
 	}
 }

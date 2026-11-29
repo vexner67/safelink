@@ -625,3 +625,154 @@ test('native frontend has no animation and dropped files use the encrypted uploa
     await context.close();
   }
 });
+
+test('QR decodes to the complete private link; short code and password open it on another device', async () => {
+  const context = await browser.newContext({
+    acceptDownloads: true,
+    viewport: { width: 320, height: 740 },
+  });
+  const sender = await context.newPage();
+  const requests = [];
+  context.on('request', (request) => {
+    if (request.url().includes('/api/'))
+      requests.push({
+        url: request.url(),
+        headers: request.headers(),
+        body: request.postDataBuffer(),
+      });
+  });
+  const password = 'лаба дома 123';
+  const payload = Buffer.from('private lab\0binary\n'.repeat(100));
+  try {
+    await sender.goto(origin);
+    await sender.waitForFunction(() => !document.querySelector('#upload fieldset').disabled);
+    assert.ok(await sender.locator('#ttl option[value="604800"]').count());
+    assert.ok(await sender.locator('#ttl option[value="1209600"]').count());
+    await sender
+      .locator('#file')
+      .setInputFiles({ name: 'лаба.bin', mimeType: 'application/octet-stream', buffer: payload });
+    await sender.locator('#password').fill(password);
+    await sender.locator('#ttl').selectOption('1209600');
+    await sender.getByRole('button', { name: 'Создать ссылку' }).click();
+    await sender.locator('#link').waitFor();
+    const link = await sender.locator('#link').inputValue();
+    assert.equal(await sender.locator('#code-available').isVisible(), true);
+    assert.equal(await sender.locator('#code-unavailable').isHidden(), true);
+    const code = await sender.locator('#recovery-code').inputValue();
+    const id = new URL(link).pathname.split('/').at(-1);
+    const image = await sender.locator('#qr-code').evaluate((canvas) => ({
+      width: canvas.width,
+      height: canvas.height,
+      data: [...canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data],
+    }));
+    const { default: jsQR } = await import('jsqr');
+    const decoded = jsQR(new Uint8ClampedArray(image.data), image.width, image.height);
+    assert.equal(decoded?.data, link);
+    assert.equal(
+      await sender.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+    );
+    const audit = await new AxeBuilder({ page: sender }).withTags(['wcag2a', 'wcag2aa']).analyze();
+    assert.deepEqual(
+      audit.violations.map((v) => v.id),
+      [],
+    );
+    const recipient = await context.newPage();
+    await recipient.goto(origin + '/#receive');
+    await recipient.locator('#receive-code-value').fill('abc');
+    await recipient.locator('#receive-password').fill(password);
+    await recipient.getByRole('button', { name: 'Получить файлы', exact: true }).click();
+    await recipient.getByRole('status').filter({ hasText: 'Введите код из 10 символов' }).waitFor();
+    await recipient.locator('#receive-code-value').fill(code.toLowerCase().replace('-', ' '));
+    await recipient.locator('#receive-password').fill('wrong password');
+    await recipient.getByRole('button', { name: 'Получить файлы', exact: true }).click();
+    await recipient
+      .getByRole('status')
+      .filter({ hasText: 'Неверный пароль или код получения' })
+      .waitFor();
+    assert.equal(await recipient.locator('#save').count(), 0);
+    await recipient.locator('#receive-password').fill(password);
+    await recipient.getByRole('button', { name: 'Получить файлы', exact: true }).click();
+    await recipient.locator('#save').waitFor();
+    assert.equal(recipient.url(), link);
+    assert.equal(await recipient.locator('#password-row').isHidden(), true);
+    const saved = recipient.waitForEvent('download');
+    await recipient.locator('#save').click();
+    assert.deepEqual(await readFile(await (await saved).path()), payload);
+    const raw = await readFile(`${temporary}/data/files/${id}/metadata.json`, 'utf8');
+    const metadata = JSON.parse(raw);
+    assert.equal(typeof metadata.recovery_capsule, 'string');
+    for (const secret of [password, code, code.replace('-', ''), new URL(link).hash, 'лаба.bin'])
+      assert.equal(raw.includes(secret), false);
+    const corrupted = await context.newPage();
+    await corrupted.route('**/recovery', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const bytes = Buffer.from(json.capsule.slice(2), 'base64url');
+      bytes[40] ^= 1;
+      await route.fulfill({ json: { capsule: '1.' + bytes.toString('base64url') } });
+    });
+    await corrupted.goto(origin + '/#receive');
+    await corrupted.locator('#receive-code-value').fill(code);
+    await corrupted.locator('#receive-password').fill(password);
+    await corrupted.getByRole('button', { name: 'Получить файлы', exact: true }).click();
+    await corrupted
+      .getByRole('status')
+      .filter({ hasText: 'Неверный пароль или код получения' })
+      .waitFor();
+    assert.equal(await corrupted.locator('#save').count(), 0);
+    for (const r of requests) {
+      assert.equal(r.url.includes('#'), false);
+      for (const secret of [password, code, new URL(link).hash]) {
+        assert.equal(r.url.includes(secret), false);
+        assert.equal(JSON.stringify(r.headers).includes(secret), false);
+        if (r.body) assert.equal(r.body.includes(Buffer.from(secret)), false);
+      }
+    }
+    await sender.screenshot({ path: `${screenshots}/qr-and-code-mobile.png`, fullPage: true });
+    await sender.locator('main summary').click();
+    await sender.locator('#delete').click();
+    await sender.getByRole('heading', { name: 'Файл удален', exact: true }).waitFor();
+    await recipient.goto(origin + '/#receive');
+    await recipient.locator('#receive-code-value').fill(code);
+    await recipient.locator('#receive-password').fill(password);
+    await recipient.getByRole('button', { name: 'Получить файлы', exact: true }).click();
+    await recipient
+      .getByRole('status')
+      .filter({ hasText: 'Код не найден или срок доступа истек' })
+      .waitFor();
+  } finally {
+    await context.close();
+  }
+});
+
+test('unprotected transfers have a scannable QR without a recovery code', async () => {
+  const context = await browser.newContext();
+  const sender = await context.newPage();
+  try {
+    await sender.goto(origin);
+    await sender.waitForFunction(() => !document.querySelector('#upload fieldset').disabled);
+    await sender.locator('#file').setInputFiles({
+      name: 'qr.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('QR transfer'),
+    });
+    await sender.getByRole('button', { name: 'Создать ссылку' }).click();
+    await sender.locator('#link').waitFor();
+    assert.equal(await sender.locator('#code-available').isHidden(), true);
+    assert.equal(await sender.locator('#code-unavailable').isVisible(), true);
+    assert.match(await sender.locator('#code-unavailable').innerText(), /при отправке с паролем/);
+    const pixels = await sender.locator('#qr-code').evaluate((c) => ({
+      width: c.width,
+      height: c.height,
+      data: [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data],
+    }));
+    const { default: jsQR } = await import('jsqr');
+    assert.equal(
+      jsQR(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height)?.data,
+      await sender.locator('#link').inputValue(),
+    );
+  } finally {
+    await context.close();
+  }
+});

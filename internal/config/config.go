@@ -53,7 +53,7 @@ func Load() (Config, error) {
 		return c, err
 	}
 	c.App.Concurrency = int(concurrency)
-	c.App.MaxTTL = 7 * 24 * time.Hour
+	c.App.MaxTTL = 14 * 24 * time.Hour
 	c.App.DefaultTTL = 24 * time.Hour
 	c.App.TokenTTL = 5 * time.Minute
 	if c.Quota < c.App.MaxSize {

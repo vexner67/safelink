@@ -8,6 +8,7 @@ import (
 )
 
 var (
+	ErrConflict     = errors.New("duplicate file ID")
 	ErrNotFound     = errors.New("file not found")
 	ErrInvalid      = errors.New("invalid input")
 	ErrUnauthorized = errors.New("access denied")
@@ -27,6 +28,7 @@ type File struct {
 	Size            int64     `json:"size"`
 	CreatedAt       time.Time `json:"created_at"`
 	ExpiresAt       time.Time `json:"expires_at"`
+	RecoveryCapsule string    `json:"recovery_capsule,omitempty"`
 	ClientEncrypted bool      `json:"client_encrypted,omitempty"`
 	Envelope        Envelope  `json:"envelope"`
 	DeleteHash      []byte    `json:"delete_hash"`

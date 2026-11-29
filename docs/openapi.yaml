@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: safelink
-  version: 2.0.0
+  version: 2.1.0
   description: Browser-encrypted file sharing. Keys and new-file passwords never enter this API.
 paths:
   /healthz:
@@ -47,7 +47,15 @@ paths:
           schema: { const: e2ee_aes_256_gcm_v1 }
         - in: header
           name: X-Expires-In
-          schema: { type: integer, minimum: 60, maximum: 604800 }
+          schema: { type: integer, minimum: 60, maximum: 1209600 }
+        - in: header
+          name: X-Recovery-ID
+          description: Optional ID derived locally from a short code. Requires X-Recovery-Capsule.
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{32}$' }
+        - in: header
+          name: X-Recovery-Capsule
+          description: Optional browser-encrypted protected fragment. Requires X-Recovery-ID. Never contains a plaintext key, password or fragment.
+          schema: { type: string, pattern: '^1\.[A-Za-z0-9_-]{204}$' }
       requestBody:
         required: true
         content:
@@ -77,6 +85,7 @@ paths:
                   delete_token:
                     { type: string, description: Returned once; independent from encryption keys }
         '400': { description: Invalid container, mode or prohibited plaintext metadata headers }
+        '409': { description: Duplicate file ID; retry with a fresh short code }
         '413': { description: Ciphertext exceeds configured cap }
         '415': { description: Expected application/octet-stream }
         '429': { description: Rate limited }
@@ -99,6 +108,24 @@ paths:
         '204': { description: Deleted }
         '401': { description: Wrong or missing deletion capability }
         '404': { description: Missing, deleted or expired }
+  /api/v1/files/{id}/recovery:
+    parameters:
+      - { $ref: '#/components/parameters/ID' }
+    get:
+      description: Returns the opaque password-encrypted fragment capsule. The code and password never enter the request. Limited to 10 requests per minute per IP.
+      responses:
+        '200':
+          description: Decrypt locally using the code and password; never fall back to server unlock.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [capsule]
+                additionalProperties: false
+                properties:
+                  capsule: { type: string, pattern: '^1\.[A-Za-z0-9_-]{204}$' }
+        '404': { description: Missing, deleted, expired or no recovery capsule }
+        '429': { description: Rate limited }
   /api/v1/files/{id}/download:
     parameters:
       - { $ref: '#/components/parameters/ID' }
@@ -164,6 +191,6 @@ components:
         password_protected:
           {
             type: boolean,
-            description: Legacy password flag. E2EE protection mode is known only from the secret URL fragment.,
+            description: Legacy password flag. E2EE clients use their secret URL fragment; this flag does not describe recovery availability.,
           }
         encryption: { enum: [e2ee_aes_256_gcm_v1, server_side_aes_256_gcm] }

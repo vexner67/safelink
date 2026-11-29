@@ -1,3 +1,5 @@
+import { codeID, createRecovery, openRecovery } from './recovery.js';
+import qrcode from './qrcode.js';
 import { archiveFiles } from './archive.js';
 import {
   ENCRYPTION,
@@ -10,6 +12,9 @@ import {
 const app = document.querySelector('#app');
 const encoder = new TextEncoder();
 const errors = {
+  invalid_code: 'Введите код из 10 символов',
+  recovery_failed: 'Неверный пароль или код получения',
+  code_conflict: 'Не удалось создать код. Повторите отправку',
   access_denied: 'Неверный пароль или поврежден ключ в ссылке',
   crypto_unavailable:
     'Браузер не поддерживает шифрование. Откройте сайт по https в современном браузере',
@@ -104,6 +109,29 @@ function details(file) {
 }
 function receive() {
   show('receive');
+  const codeForm = document.querySelector('#receive-code');
+  codeForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const fieldset = codeForm.querySelector('fieldset');
+    const code = document.querySelector('#receive-code-value').value;
+    let password = document.querySelector('#receive-password').value;
+    fieldset.disabled = true;
+    status('Открытие передачи...');
+    try {
+      const id = await codeID(code);
+      const recovery = await (await request(endpoint(id) + '/recovery')).json();
+      const opened = await openRecovery(code, password, recovery.capsule);
+      document.querySelector('#receive-password').value = '';
+      history.replaceState(null, '', '/f/' + opened.id + opened.fragment);
+      await recipient(opened.id, password);
+    } catch (error) {
+      if (error.status === 404) status('Код не найден или срок доступа истек');
+      else report(error);
+    } finally {
+      password = '';
+      fieldset.disabled = false;
+    }
+  };
   document.querySelector('#receive').onsubmit = (event) => {
     event.preventDefault();
     try {
@@ -201,7 +229,7 @@ async function home() {
       if (!form.isConnected) return;
       const select = document.querySelector('#ttl');
       select.replaceChildren();
-      const durations = [3600, 43200, 86400, 259200].filter(
+      const durations = [3600, 43200, 86400, 259200, 604800, 1209600].filter(
         (seconds) => seconds <= config.max_ttl_seconds,
       );
       const defaultTTL = durations.includes(config.default_ttl_seconds)
@@ -215,6 +243,8 @@ async function home() {
           43200: '12 часов',
           86400: '1 день',
           259200: '3 дня',
+          604800: '7 дней',
+          1209600: '14 дней',
         };
         select.add(
           new Option(durationsText[seconds], String(seconds), false, seconds === defaultTTL),
@@ -277,11 +307,17 @@ async function home() {
     status('Шифрование файла в браузере...');
     try {
       const encrypted = await encryptFiles(files, password, config.max_file_size);
-      document.querySelector('#password').value = '';
+      const recovery = password ? await createRecovery(encrypted.fragment, password) : null;
+      if (recovery) {
+        headers['X-Recovery-ID'] = recovery.id;
+        headers['X-Recovery-Capsule'] = recovery.capsule;
+      }
       status('Загрузка зашифрованного файла...');
       const created = await (
         await request('/api/v1/files', { method: 'POST', headers, body: encrypted.body })
       ).json();
+      document.querySelector('#password').value = '';
+      created.recovery_code = recovery?.code;
       created.share_url += encrypted.fragment;
       created.file = {
         ...created.file,
@@ -308,6 +344,43 @@ function share(created) {
   const link = document.querySelector('#link');
   link.value = created.share_url;
   link.addEventListener('click', () => link.select());
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(created.share_url);
+    qr.make();
+    const canvas = document.querySelector('#qr-code');
+    const cells = qr.getModuleCount();
+    const scale = 4;
+    canvas.width = canvas.height = (cells + 8) * scale;
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'white';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = 'black';
+    for (let row = 0; row < cells; row++)
+      for (let column = 0; column < cells; column++)
+        if (qr.isDark(row, column))
+          context.fillRect((column + 4) * scale, (row + 4) * scale, scale, scale);
+  } catch {
+    document.querySelector('#qr-code').parentElement.hidden = true;
+    status('QR-код недоступен. Скопируйте ссылку.');
+  }
+  if (created.recovery_code) {
+    document.querySelector('#code-available').hidden = false;
+    document.querySelector('#code-unavailable').hidden = true;
+    const code = document.querySelector('#recovery-code');
+    code.value = created.recovery_code;
+    code.onclick = () => code.select();
+    document.querySelector('#copy-code').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(code.value);
+        status('Код скопирован');
+      } catch {
+        code.focus();
+        code.select();
+        status('Скопируйте выделенный код вручную');
+      }
+    };
+  }
   if (created.file.password_protected) {
     const note = document.createElement('p');
     note.textContent = 'Передайте пароль отдельно от ссылки.';
@@ -349,7 +422,7 @@ function saveFile(file) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
   status('Файл передан браузеру для сохранения');
 }
-async function recipient(id) {
+async function recipient(id, initialPassword = '') {
   show('loading');
   status('Загрузка...');
   try {
@@ -366,6 +439,8 @@ async function recipient(id) {
     show('download');
     const form = document.querySelector('#download');
     const password = document.querySelector('#password');
+    password.value = initialPassword;
+    initialPassword = '';
     const passwordRow = document.querySelector('#password-row');
     const unlockActions = document.querySelector('#unlock-actions');
     const intro = document.querySelector('#download-intro');
@@ -499,8 +574,9 @@ async function recipient(id) {
       }
     } else {
       busy(false);
-      password.focus();
       status('');
+      if (password.value) form.requestSubmit();
+      else password.focus();
     }
   } catch (error) {
     app.setAttribute('aria-busy', 'false');

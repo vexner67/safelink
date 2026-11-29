@@ -63,6 +63,13 @@
       textarea {
         resize: vertical;
       }
+      figure {
+        margin: 1rem 0;
+      }
+      canvas {
+        max-width: 100%;
+        height: auto;
+      }
       ul {
         padding-left: 1.25rem;
       }
@@ -131,6 +138,7 @@
             <label for="password">Пароль (необязательно)</label>
             <input id="password" type="password" autocomplete="new-password" />
           </div>
+          <p>Для получения по короткому коду задайте пароль.</p>
           <button type="submit">Создать ссылку</button>
         </fieldset>
       </form>
@@ -139,6 +147,29 @@
 
     <template id="receive-screen">
       <h2>Получить файлы</h2>
+      <form id="receive-code">
+        <fieldset>
+          <div class="field">
+            <label for="receive-code-value">Код получения</label>
+            <input
+              id="receive-code-value"
+              type="text"
+              required
+              maxlength="21"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              placeholder="XXXXX-XXXXX"
+            />
+          </div>
+          <div class="field">
+            <label for="receive-password">Пароль</label>
+            <input id="receive-password" type="password" required autocomplete="current-password" />
+          </div>
+          <button type="submit">Получить файлы</button>
+        </fieldset>
+      </form>
+      <hr />
       <form id="receive">
         <div class="field">
           <label for="receive-link">Ссылка</label>
@@ -160,6 +191,19 @@
 
     <template id="share-screen">
       <h2>Ссылка готова</h2>
+      <section id="code-section" aria-label="Получение по коду">
+        <p id="code-unavailable">
+          Код получения доступен при отправке с паролем. Сейчас используйте ссылку или QR-код.
+        </p>
+        <div id="code-available" hidden>
+          <div class="field">
+            <label for="recovery-code">Код получения</label>
+            <input id="recovery-code" type="text" readonly />
+          </div>
+          <button id="copy-code" type="button">Копировать код</button>
+          <p>На другом устройстве откройте SafeLink → Получить. Введите код и пароль.</p>
+        </div>
+      </section>
       <div class="field">
         <label for="link">Ссылка на файлы</label>
         <textarea id="link" rows="3" readonly spellcheck="false"></textarea>
@@ -168,6 +212,10 @@
         <button id="copy" type="button">Копировать ссылку</button>
         <a href="/">Отправить еще</a>
       </p>
+      <figure>
+        <canvas id="qr-code" role="img" aria-label="QR-код ссылки на файлы"></canvas>
+        <figcaption>Откройте файлы камерой телефона.</figcaption>
+      </figure>
       <details>
         <summary>Удалить файлы</summary>
         <p>Удаление доступно до обновления страницы. Ссылка перестанет работать.</p>

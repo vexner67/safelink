@@ -8,6 +8,8 @@ test('frontend keeps buildless HTML and JavaScript with CSP-compatible layout st
     'crypto.js',
     'index.html',
     'main.js',
+    'qrcode.js',
+    'recovery.js',
   ]);
   const html = await readFile(new URL('index.html', assets), 'utf8');
   const js = await readFile(new URL('main.js', assets), 'utf8');
